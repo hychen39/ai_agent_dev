@@ -29,26 +29,12 @@ Agent 的最後回答只呈現執行結果，無法完整說明產生結果的�
 
 Tracing 會保存這些步驟之間的父子關係及執行資料，讓開發者能沿著實際資料流回答：「Agent 做了什麼？資料在哪一步改變？錯誤最早出現在哪裡？」
 
-```text
-使用者輸入
-    ↓
-Model 判斷下一個動作
-    ↓
-Tool Call：名稱與參數
-    ↓
-Tool 執行及回傳結果
-    ↓
-Model 根據結果產生回覆
-```
 
 ---
 
 ## 2. Tracing 的重要名詞
 
 Thread、Turn、Trace 與 Run 是 Tracing 的核心概念。它們的關係如下：
-
-![Tracing 重要名詞：Thread 串連多輪對話，Trace 包含 root run 與 child runs](img/tracing_terms.png)
-
 
 ```
 Thread
@@ -57,6 +43,9 @@ Thread
 │             ├── Run 1
 │             ├── Run 2
 ```
+
+
+
 
 | 名詞 | 定義 | 觀察重點 |
 |---|---|---|
@@ -67,11 +56,16 @@ Thread
 
 Run 與 Trace 是 **observability 的執行紀錄**；Turn 與 Thread 則是 **對話組織方式**。
 
-在本章範例中，一個 Turn 會產生一個主要 Trace。
 
-![](img/26-Sep-04-08-05-28.png)
+![Tracing 重要名詞：Thread 串連多輪對話，Trace 包含 root run 與 child runs](img/tracing_terms.png)
 
-以下是一個 Thread 中第一輪互動的 Trace tree：
+
+以下是在 LangSmith Studio 中的 Trace tree 範例：
+
+![](img/26-Sep-04-08-23-39.png)
+
+
+這個例子是第一輪對話的 Trace tree，它的結構如下：
 
 ```text
 Thread
@@ -92,12 +86,9 @@ Thread
 └── Turn 4 -> Trace
 ```
 
-這棵樹同時表達兩種資訊：
+`agent` 是 Trace tree 的 root run，代表 Agent 收到使用者訊息後的第一個工作單位。
+之後依序呼叫 Model、HumanInTheLoopMiddleware、Tools，最後再回到 Model 與 HumanInTheLoopMiddleware。
 
-1. **先後順序**：Model 先決定是否呼叫 Tool，Tool 回傳後，Model 再決定下一步。
-2. **父子關係**：`validate_inquiry_data` 是在 `tools` 之下執行的 child run。
-
-![](img/26-Sep-04-08-23-39.png)
 
 ---
 
@@ -112,7 +103,7 @@ cd lca-langsmith-essentials/langgraph-agent
 uv run langgraph dev
 ```
 
-開發伺服器啟動後，會自動開啟 LangSmith Studio 頁面。
+Agent 伺服器啟動後，會自動開啟 LangSmith Studio 頁面。
 
 ![](img/26-Sep-04-09-03-08.png)
 
@@ -134,7 +125,7 @@ Agent 完成處理後，Studio 會顯示其回覆。
 下一步要到 LangSmith 的 Tracing 頁面檢查實際執行紀錄。
 
 > 提醒:
-> Model 如何拆解需求與安排 Tool Calls 可能因執行而異。操作時應以當次 Trace 顯示的實際 Run tree 為準。
+> Model 如何拆解需求與安排 Tool Calls 可能因執行而異。
 
 ---
 
@@ -142,13 +133,15 @@ Agent 完成處理後，Studio 會顯示其回覆。
 
 ### 4.1 開啟 Project 的 Traces
 
-在 LangSmith 中找到 `langslice-pizza-agent` Project，開啟其 Traces。
+在 LangSmith 中找到 `langslice-pizza-agent` Project，開啟專案下的 Traces。
 
-![](img/26-Sep-04-09-08-23.png)
+![](img/26-Nov-02-14-59-12.png)
 
 Project 用來收納同一應用或環境的執行紀錄；Thread 則把同一段持續對話中的 Traces 串在一起。
 
 切換到 **Threads** 檢視，可以從對話緒絡尋找剛才建立產生的 Trace.
+
+Turns 欄位顯示 Thread 中的對話輪數。
 
 ![](img/26-Sep-04-09-10-23.png)
 
@@ -170,7 +163,7 @@ Thread 內可有多輪(Turn)對話，選錯 Turn 就會檢查到不同的 Trace�
 
 ## 5. 先讀 Root Run：確認整輪互動
 
-點選 Trace tree 最上層的 root run，右側面板會顯示該 Run 的主要資料：
+點選 Trace tree 最上層的 root run，右側面板會顯示該 Run 節點的三部份的資料：
 
 - **Inputs**：這次執行收到的輸入，例如使用者訊息或進入 graph 的 state。
 - **Outputs**：這次執行結束時的輸出，例如 Agent 回覆或更新後的 state。
@@ -241,9 +234,11 @@ start_order → add_pizza_to_order → confirm_order
 
 ---
 
-## 7. 沿資料流定位錯誤責任
+## 7. 沿資料流定位錯誤
 
-診斷時不要看到錯誤回答就直接歸因於 Model。應逐層比較相鄰 Runs 的 input 與 output：
+診斷時沿 Trace tree 追查資料流, 找出錯誤:
+
+可以發現在 `get_ingredient` 回傳 `stock_units: 0` 後，下一步的 `add_pizza_to_order` 仍回傳 `status: "added"`: 
 
 ```text
 使用者要求 pineapple
@@ -257,34 +252,47 @@ add_pizza_to_order 回傳 status: "added"
 Model 根據 Tool 結果產生後續回覆
 ```
 
-因此，Trace 能支持的診斷是：資料查詢已辨識出庫存為 0，但 `add_pizza_to_order` 仍接受該配料；
+因此，診斷結果為： 資料查詢已辨識出庫存為 0，但 `add_pizza_to_order` 仍接受該配料；
 
 錯誤第一次出現在 Tool 的 output，而不是使用者輸入、Tool arguments 或庫存查詢結果。
 
-Tracing 在這裡負責提供**定位證據**，不會自動修正業務邏輯。
-
-確認錯誤位於 `add_pizza_to_order` 後，下一步才是檢查該 Tool 的程式碼，而不是先修改 prompt 或 Model。
+確認錯誤位於 `add_pizza_to_order` 後，下一步應檢查該 Tool 的程式碼 (不是去修改 prompt 或 Model)，找出為何它沒有拒絕缺貨配料。
 
 ### 7.1 檢查造成錯誤的程式碼
 
 在 `agent.py` 的 `add_pizza_to_order` 中，原有的 `for` loop 只檢查配料是否存在：若 `db.get_ingredient()` 回傳 `None`，便將配料加入 `unknown`；只要查得到配料，就直接加入 `resolved`。
 
 ```python
-for requested in requested_toppings:
-    ingredient = db.get_ingredient(requested)
-    if ingredient is None:
-        unknown.append(requested)
-    else:
-        resolved.append(ingredient)
+@tool
+def add_pizza_to_order(...):
+  ...
+  # Resolve every requested topping against the ingredient catalog.
+  resolved: list[dict[str, Any]] = []
+    
+  for requested in requested_toppings:
+      ingredient = db.get_ingredient(requested)
+      if ingredient is None:
+          unknown.append(requested)
+      else:
+          ## 應該檢查庫存是否大於 0 
+          resolved.append(ingredient)
+  ...
 ```
 
-`pineapple` 確實存在於配料資料中，因此不會進入 `ingredient is None` 分支。即使它的 `stock_units` 是 `0`，仍會被加入 `resolved`。這正好解釋了 Trace 中觀察到的結果：`get_ingredient` 正確回傳庫存資料，但 `add_pizza_to_order` 仍回傳 `status: "added"`。
+`pineapple` 確實存在於配料資料中，因此不會進入 `ingredient is None` 分支。
+
+程式沒有檢查 `stock_units` 是否大於 `0`，即使它的 `stock_units` 是 `0`，仍會被加入 `resolved`。
+
+這解釋了 Trace 中觀察到的結果：為何庫存為 0 時， `add_pizza_to_order` 仍回傳 `status: "added"`。
+
+`get_ingredient` 正確回傳庫存資料，但 `add_pizza_to_order` 仍回傳 `status: "added"`。
 
 ### 7.2 加入缺貨驗證
 
 修正時增加 `out_of_stock` 清單，明確區分「不存在的配料」與「存在但目前缺貨的配料」：
 
 ```python
+# 缺貨配料清單
 out_of_stock: list[str] = []
 
 for requested in requested_toppings:
@@ -292,11 +300,13 @@ for requested in requested_toppings:
     if ingredient is None:
         unknown.append(requested)
     elif ingredient["stock_units"] <= 0:
+        ## 缺貨時回報缺貨清單
         out_of_stock.append(requested)
     else:
         resolved.append(ingredient)
 
 if out_of_stock:
+    # 缺貨時回傳拒絕狀態，並提供缺貨配料清單與可用配料清單
     return {
         "status": "rejected",
         "reason": "out_of_stock",
@@ -313,15 +323,19 @@ if out_of_stock:
 3. 只有存在且庫存大於 `0` 的配料，才加入 `resolved`。
 4. 只要 `out_of_stock` 不為空，Tool 就回傳 `status: "rejected"`、`reason: "out_of_stock"`、缺貨配料清單及目前可用的配料清單。
 
-這項修正把不可違反的庫存規則放在 Tool 的確定性程式邏輯中。Agent 的責任是根據拒絕結果向顧客說明並詢問替代選擇，而不是自行忽略 Tool 的結果或猜測庫存。
+這項修正把不可違反的庫存規則放在 Tool 的確定性程式邏輯中，而不是依賴 Model 的 prompt 或推論結果。
 
-修改並儲存 `agent.py` 後，LangGraph 開發伺服器會重新載入程式碼。接下來必須以相同輸入建立新的 Trace，確認實際執行結果已經改變。
+修改並儲存 `agent.py` 後，LangGraph 開發伺服器會重新載入程式碼。
+
+接下來再以相同輸入建立新的 Trace，確認實際執行結果已經改變。
 
 ---
 
 ## 8. 修改後以新 Trace 驗證結果
 
 程式重新載入後，回到 Studio，建立**新的 Thread**，再輸入相同測試訊息。
+
+使用新的 Thread 可避免舊對話狀態影響測試；使用相同輸入則有助於比較修正前後的差異。
 
 ![](img/26-Sep-04-10-24-52.png)
 
@@ -349,17 +363,14 @@ if out_of_stock:
 
 ![](img/26-Sep-04-10-29-27.png)
 
-修正驗證至少要同時確認三層證據：
+修正驗證至少要同時確認：
 
 | 層次 | 應確認的內容 |
 |---|---|
-| 查詢 Run | `pineapple` 的庫存仍為 `0`，測試前提沒有改變 |
-| Tool Run | `status` 為 `rejected`，`reason` 為 `out_of_stock`，缺貨配料未進入訂單 |
-| Agent 回覆 | Model 根據 Tool 的拒絕結果告知缺貨，沒有宣稱訂單已成功加入 pineapple |
+| `get_ingredient` Run | `pineapple` 的庫存仍為 `0`，測試前提沒有改變 |
+| `add_pizza_to_order` Run | `status` 為 `rejected`，`reason` 為 `out_of_stock`，缺貨配料未進入訂單 |
+| Agent 回覆 | Model 根據 Tool 的拒絕結果告知 pineapple 缺貨 |
 
-使用新的 Thread 可避免舊對話狀態影響測試；使用相同輸入則有助於比較修正前後的差異。
-
-不過，單次 Trace 只能證明本次執行的結果，不能取代完整 dataset 與 regression evaluation。
 
 
 ## 9. 重點整理

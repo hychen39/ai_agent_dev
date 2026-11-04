@@ -18,20 +18,19 @@
 
 - Thread, Turn, Trace 與 Run 的關係：
   - **Thread** 則串連多個 Turns
-  - **Turn** 是一輪對話。一輪對話對會有一個 Trace. 
+  - **Turn** 是一輪對話。一輪對話對會有一個 Trace Trace. 
   - **Trace** 是一輪對話(Turn)下的完整 Run tree
   - **Run** 是一次 Model、Tool 或受追蹤函數的工作紀錄
-- Agent 的最終回答只能呈現「它說了什麼」。
-  - 判斷「它實際做了什麼」時，應沿 Run tree 核對 Tool 名稱、arguments、inputs 與 outputs，找出資料第一次出錯的邊界。
-- LangSlice 案例中，Model 正確要求 `pineapple`，`get_ingredient()` 也正確回傳 `stock_units: 0`. 
-  - 但 `add_pizza_to_order` 仍回傳 `status: "added"`；
-  - 因此缺陷位於 Tool 的庫存判斷，而非 Model、Prompt 或資料查詢。
+- Agent 的最終回答只呈現「它說了什麼」。
+  - 判斷「它實際做了什麼」時，應沿 Run tree 核對 Tool 名稱、arguments、inputs 與 outputs，檢查執行過程。
+- LangSlice 案例中，Model 正確要求 `pineapple`，`get_ingredient()` 正確回傳 `stock_units: 0`. 
+  - 但 `add_pizza_to_order` 仍回傳 `status: "added"`，不符合業務規則。
+  - 因此錯誤位於 `add_pizza_to_order` 的庫存判斷，而非 Model、Prompt 或資料`get_ingredient()`。
 - Run 沒有 error 只代表程式完成執行，不代表輸出符合業務規則；
-  - 修正後仍須建立新 Trace，以相同輸入核對查詢結果、Tool output 與 Agent 回覆。
+- 修正後仍須建立新 Trace，以相同輸入核對查詢結果、Tool output 與 Agent 回覆。
 
-Trace 是已發生執行的唯讀紀錄。它能協助定位實際資料流，卻不能直接回答「若某個中間值不同，後續會怎樣」(What-if 問題)；
-
-使用 Studio Forking 功能可以測試 What-if 問題。
+Trace 是已發生執行的唯讀紀錄。它能協助查看實際資料流，卻不能直接回答「若某個中間值不同，後續會怎樣」(What-if 問題)；
+- 使用 Studio Forking 功能可以測試 What-if 問題。
 
 
 ---
@@ -48,23 +47,23 @@ LANGSMITH_API_KEY=lsv2_...
 LANGSMITH_PROJECT=langslice-pizza-agent
 ```
 
-三個變數的責任不同：
+三個變數的作用：
 
 | 環境變數 | 責任 |
 |---|---|
 | `LANGSMITH_TRACING` | 決定是否送出 Trace |
-| `LANGSMITH_API_KEY` | 驗證 LangSmith 身分；正式講義、Git 或畫面截圖中不可放入真實金鑰 |
-| `LANGSMITH_PROJECT` | 指定 Trace 收納的 Project，便於依應用或環境分類 |
+| `LANGSMITH_API_KEY` | 驗證 LangSmith 身分 |
+| `LANGSMITH_PROJECT` | 指定 Trace 所屬 Project，會在 LangSmith 介面中顯示 |
 
 ### 自動追蹤的原則
 
-若 Agent 使用 LangChain 或 LangGraph（例如 `create_agent` 或 LangGraph）提供的物件，框架會自動追蹤 Model 與 Tool 呼叫，不必逐一替它們增加紀錄程式碼。
+LangSmith 會自動追蹤 Model 與 Tool 呼叫。
 
-自訂函數或一般 Python helper function，預設不會成為獨立 Run。
+Tool 內部呼叫的自訂函數，預設不會被追蹤成獨立 Run。
+
+若要追蹤，需使用 `@traceable` 裝飾該函數。
 
 ### 追蹤自訂 Python 函數
-
-Tool 內部呼叫的一般 Python helper function，預設不會成為獨立 Run。
 
 例如 `add_pizza_to_order` 內部會呼叫 `get_ingredient` 查詢配料。若要看見查詢的輸入、輸出與執行時間，使用 `@traceable` 裝飾該函數：
 
@@ -106,6 +105,13 @@ add_pizza_to_order
 ---
 
 ## 3. 使用 LangGraph Studio 進行互動式除錯
+
+LangSmith Studio 提供的互動除錯功能:
+
+- **Forking**：從 checkpoint 建立新分支，測試 What-if 假設。
+- **Interrupt**：在 node 執行前或後暫停，檢查下一步是否安全。
+
+使用互動除錯前，需要啟動 Agent Server，以執行你的 graph。
 
 ### 啟動 Agent Server 進入 LangSmith Studio 
 
@@ -150,14 +156,8 @@ Studio 顯示 `__start__ → model ↔ tools → __end__`。
 
 每次 graph 從一個 node 前進到下一個 node，會保存一份 **checkpoint**。checkpoint 是當時 Agent state 的快照，也是 Fork 與恢復執行的基礎。
 
-### 互動除錯功能
 
-LangSmith Studio 提供的互動除錯功能:
-
-- **Forking**：從 checkpoint 建立新分支，測試 What-if 假設。
-- **Interrupt**：在 node 執行前或後暫停，檢查下一步是否安全。
-
-以下分別說明。
+接著說明 Forking 與 Interrupt 用途與操作。
 
 ---
 
@@ -166,7 +166,9 @@ LangSmith Studio 提供的互動除錯功能:
 
 ### 4.1 Fork 是什麼？
 
-Fork 會選定既有 Thread 中的一個 checkpoint，複製到該點為止的歷史，再以編輯後的 state 建立新分支並繼續執行。原始分支仍然保留，因此可以比較「只改變一個條件」前後的結果。
+Fork 會選定既有 Thread 中的一個 checkpoint，複製到該點為止的歷史，再以編輯後的 state 建立新分支並繼續執行。
+
+原始分支仍然保留，因此可以比較「改變條件」前後的結果, 做 **What-if** 測試。
 
 ```text
 共同歷史 ── checkpoint ── 原始 Tool output ── 原始回答
@@ -187,15 +189,15 @@ I want a large thin crust pineapple pizza for pickup.
 The name for the order is Paul. Confirm the order.
 ```
 
-1. 在右側 Interact 找到 `add_pizza_to_order` tool 節點。
-2. 展開該步驟並選擇 "鉛筆" 符號，編輯狀態。
+2. 在右側 Interact 找到 `add_pizza_to_order` tool 節點。
+3. 展開該步驟並選擇 "鉛筆" 符號，編輯狀態。
 
 ![](img/26-Sep-04-11-16-32.png)
 
-1. 將錯誤的 Tool 結果替換成正確的結果(`status: "rejected", reason: "out_of_stock"`)。
-2. 按下 **Fork**，讓 graph 從該 checkpoint 繼續執行。
+3. 將錯誤的 Tool 結果替換成正確的結果(`status: "rejected", reason: "out_of_stock"`)。
+4. 按下 **Fork**，讓 graph 從該 checkpoint 繼續執行。
    - 注意，Agent 會從 被修改的 Tool 的方產生一個 Fork , 供我們切換不同分支。
-3. 比較原始分支和 Fork 分支中 Model 的下一個回答。
+5. 比較原始分支和 Fork 分支中 Model 的下一個回答。
 
 原本的 Tool output：
 
@@ -225,23 +227,21 @@ The name for the order is Paul. Confirm the order.
 ![](img/26-Sep-04-11-18-09.png)
 
 Fork 後，可在 Thread Log 看到原始分支和 Fork 分支的兩個不同回答。
-點擊 左右箭頭 可切換不同的輸出結果。
+點擊 左、右箭頭 icon 可切換不同的輸出結果。
 
 ![](img/26-Sep-04-11-21-07.png)
 
-若 Fork 後，Model 能主動告知缺貨並詢問顧客要移除或更換配料，就代表：
+這樣就能做 what-if 測試。
 
-- Prompt 已足以讓 Model 處理拒絕結果；
-- Model 具有合理的恢復能力；
-- 缺陷集中在 Tool 沒有產生 `out_of_stock` 拒絕分支。
-
-這是一次**受控制的 假設情況(what-if) 實驗**。因為 Model、Prompt、先前訊息與其他 state 都未改變，只有 Tool output 不同，所以能更有把握地定位原因。
+這是一次**受控制的 假設情況(what-if) 實驗**。因為 Model、Prompt、先前訊息與其他 state 都未改變，只有 Tool output 不同，
+所以能更有把握地定位錯誤的原因。
 
 ### Fork 的限制
 
 Fork 能證明「這次執行在此替換值後會如何改變」，適合找機制與建立修正假設
 
 但是, 錯誤率與修正穩定性仍需 Dataset、Evaluator 與 Experiment 驗證。
+- 因為 使用 LLM 模型的應用程式具有隨機性。
 
 ---
 
@@ -249,6 +249,8 @@ Fork 能證明「這次執行在此替換值後會如何改變」，適合找機
 
 中斷(Interrupt) 是暫停目前執行的 graph node，讓使用者介入。
 之後再從被中斷的 node 繼續執行(resume) graph。
+
+這是為了除錯目的設定的中斷，不是先前所指的 Human-In-The-Loop (HITL) 的 `interrupt()`。
 
 ### 5.1 Studio Interrupt 的用途
 
@@ -280,6 +282,7 @@ Model 讀取 ToolMessage / Tool 結果
 1. 游標移到中斷的節點上方，會彈現出節點資訊視窗。
 2. 選擇 Interrupt before 或 Interrupt after 選項。
 3. 輸入 Human message 後執行，Agent 會在該節點前或後暫停，等待使用者決定是否繼續。
+
 ![](img/26-Oct-26-17-53-20.png)
 
 ### 中斷後的操作
