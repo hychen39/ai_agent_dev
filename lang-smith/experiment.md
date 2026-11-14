@@ -35,7 +35,7 @@ LangSmith 保存本次 Experiment 的逐筆結果與彙整指標
 
 Experiment 保存某個版本的受測系統對整份 Dataset 執行後形成的一組結果。
 
-每一筆 Example 通常會對應一筆可檢視的執行結果，並附帶 outputs、Trace 與 evaluator feedback。
+Experiment 顯示每一筆 Example 執行結果，包括 Evaluator outputs、evaluator feedback及 Trace。
 
 ### 1.1 本章的實驗問題
 
@@ -73,15 +73,19 @@ LangSmith 可依受測對象與開發情境，從不同介面啟動評估：
 
 「在 Studio 執行」並不是把 Dataset 永久綁定給 graph，而是在該次評估中選擇 graph 作為 evaluation target，讓 Dataset 的每筆 Example 分別驅動一次執行。
 
+下圖為在 Studio 執行特定 Experiment 的畫面:
+![](img/26-Nov-08-16-43-08.png)
+
+
 本章需要自行控制多輪訊息重播、`thread_id` 與 Python evaluator，因此採用 SDK。
 
 ---
 
-## 3. SDK 的 `evaluate()` 資料契約
+## 3. SDK 的 `evaluate()` 輸入參數
 
 本章使用 LangSmith Python SDK 的 `evaluate()` 執行新 Experiment。
 
-SDK 會將每筆 `Example.inputs` 傳給 `evaluation_target`，再把 target 回傳的 outputs 交給 Evaluator：
+SDK 會將每筆 `Example.inputs` 傳給 `evaluation_target` 去執行，再把 target 回傳的 outputs 交給 Evaluator：
 
 ```python
 from langsmith import evaluate
@@ -93,15 +97,13 @@ evaluate(
     experiment_prefix="stock-baseline",
 )
 ```
+這四個參數:
+- `evaluation_target`: 要測試的函數、實作 `Runnable` 的 Agent，或要執行的實驗 ID
+  - 若傳入既有 Experiment ID，SDK 會對該 Experiment 已保存的執行結果（runs）補做評分，不會再次執行 Dataset 與 Agent
+- `data`: Dataset 名稱或資料
+- `evaluators`: 評分的 Evaluator 清單
+- `experiment_prefix`: 本次 Experiment 的名稱前綴
 
-四個主要參數各自負責不同工作：
-
-| 參數 | 本例內容 | 責任 |
-|---|---|---|
-| `target`（第一個位置參數） | `evaluation_target` | 接收一筆 `Example.inputs`，執行目前版本系統並回傳 outputs |
-| `data` | `"langslice-dataset"` | 指定要使用的 Dataset 名稱或資料 |
-| `evaluators` | `[ingredient_stock_evaluator]` | 對 target 的新 outputs 產生 feedback |
-| `experiment_prefix` | `"stock-baseline"` | 提供本次 Experiment 可辨識的名稱前綴 |
 
 概念上，`evaluate()` 會執行：
 
@@ -112,27 +114,26 @@ for example in dataset:
     save_trace_outputs_and_feedback()
 ```
 
-這段虛擬碼只說明資料流。實際呼叫、並行、錯誤處理與 evaluator 參數注入由 LangSmith SDK 負責。
-
-本例的 target 是 Python function。
-
-`evaluate()` 也接受 LangChain `Runnable`。
-
-若傳入既有 Experiment ID，SDK 會對該 Experiment 已保存的執行結果（runs）補做評分，不會再次執行 Dataset 與 Agent，因此該用法不屬於本章的 baseline／fixed 執行流程。
-
-完整簽章與版本差異應以 [`evaluate()` API reference](https://reference.langchain.com/python/langsmith/client/Client/evaluate) 為準。
+完整的 `evaluate()` 參考 [`evaluate()` API reference](https://reference.langchain.com/python/langsmith/client/Client/evaluate). 
 
 ---
 
-## 4. 多輪對話的 evaluation target
+## 4. 多輪對話測試
 
-### 4.1 為什麼不能直接沿用舊 Agent 的回答？
+測試情境
+- 前題
+  - 已修改 Agent 產生一個新的版本。
+  - 把先前的 Trace 變成 Test Dataset 中的 Examples，並保留原本的多輪HumanMessage 與 AIMessage。
+- 目的
+  - 要測試新版本 Agent 在相同多輪對話下的行為。
 
-本例的 Examples 由既有 Trace 整理而來，`inputs.messages` 可能同時保存過去的 HumanMessage 與 AIMessage。但實驗要回答的是：
+### 4.1 重新回放 Example 的多個 HumanMessage
 
-> 目前版本 Agent 面對相同使用者輸入時，會產生什麼新行為？
+Examples 由既有 Trace 整理而來, 同時保存過去的 HumanMessage 與 AIMessage 所有對話過程。
 
-因此應固定使用者輸入，重新執行目前的 Agent：
+要測試新版本時，不能使用舊版本的 AIMessage，否則就等於把舊版本的答案當成既定對話內容，無法測出修正的效果
+
+因此應固定 HumanMessage 的順序，重新執行目前的 Agent，以產生新的對話歷程：
 
 ```text
 固定：HumanMessage 的內容與順序
@@ -140,21 +141,30 @@ for example in dataset:
 評量：目前版本新產生的 outputs
 ```
 
-以產生新的可觀察 Trace，包括模型、Tool 與應用程式步驟。
 
-若把舊 AIMessage 也直接送回去，就等於把舊版本答案當成既定對話內容；新版 Agent 不必重新做出那些決策，也無法測出修正的效果。
+### 4.2 逐輪執行 Agent 並保留對話狀態 - 實作 evaluation_target()
+
+我們會從 Example 中逐一取出 HumanMessage，並傳給 Agent 去執行。
+
+對話從 AIMessage `GREETING` 開始，並在每輪執行更新對話歷程，保留 Agent 產生的回覆與 Tool 執行結果，供下一輪使用。
+
+演算過程如下:
+
+```
+history ← [AI 問候語]
+thread_id ← 本筆 Example 專用的識別碼
+
+對每一則顧客訊息：
+    將顧客訊息加入 history
+    result ← 執行 Agent(history, thread_id)
+    history ← result["messages"] #更新歷中對話
+
+```
+
+每個 Example 對應一個對話緒，有自己的 `thread_id`，確保不同 Example 的對話狀態不會互相干擾。
 
 
-
-### 4.2 `evaluation_target()`
-
-`evaluation_target` 從 Example 中取出顧客訊息，逐一傳送給 Agent；流程從真實顧客看到的相同 `GREETING` 開始，並在過程中保留 Agent 自己產生的回覆。
-
-每個 Example 都會取得全新的 `thread_id`，因此一個 Example 的披薩不會跑到另一個訂單中。
-
-Example 中原本儲存的回覆會被捨棄，Agent 執行時會重新產生回覆。實驗評量目前版本 Agent 的行為。
-
-`evaluation_target` 的程式碼如下：
+完整的 `evaluation_target` 的程式碼如下：
 
 ```python
 import uuid
@@ -163,11 +173,19 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 
 def evaluation_target(inputs: dict) -> dict:
+    # Chatbot 開場問候語
     history = [AIMessage(content=GREETING)]
+    # 產生一個新的 thread_id，確保每筆 Example 的對話狀態互不干擾。
     thread_id = f"eval-{uuid.uuid4()}"
+    messages = inputs.get("messages", [])  # 取得顧客訊息，若不存在則回傳空清單
 
     # 依序重播使用者訊息，Agent 的回覆則由目前版本重新產生。
-    for message in customer_messages:
+    for message in messages:
+        message_type = message.get("role") or message.get("type")
+        if message_type not in {"user", "human"}:
+            # 忽略 AIMessage、ToolMessage 
+            continue
+        # 將顧客訊息加入對話歷程
         history.append(HumanMessage(content=message["content"]))
 
         result = pizza_agent.invoke(
@@ -175,89 +193,27 @@ def evaluation_target(inputs: dict) -> dict:
             config={"configurable": {"thread_id": thread_id}},
         )
 
-        # invoke 回傳目前 state；保留其中的完整 messages，供下一輪使用。
+        # 更新對話歷程
         history = result["messages"]
 
     return {"messages": history}
 ```
 
-上述程式中：
-
-- target 先驗證 `inputs.messages` 與顧客訊息是否存在。若缺少必要輸入，該筆執行應明確失敗，避免只回傳問候語後又被 evaluator 計為 `No order found`。
-- 每筆 Example 都從相同問候語開始，避免不同起始狀態干擾比較。
-- 同一筆 Example 的多輪訊息共用一個 `thread_id`，以維持該段對話的狀態。
-- 每筆 Example 建立新的 `thread_id`，避免前一個測試案例的對話或訂單流入下一個案例。
-- 每次 `pizza_agent.invoke()` 後，程式以 `result["messages"]` 更新 `history`。下一則 HumanMessage 因此能接續目前版本 Agent 剛產生的回答，不會接續歷史 Trace 中的舊回答。
-
----
-
-## 5. Evaluator：判斷實際訂單是否含缺貨配料
-
-前章已完整介紹 `ingredient_stock_evaluator` 的設計。本章只回顧它在 Experiment 中的責任：由後往前尋找 target outputs 中最近一則含 `order` 的 ToolMessage，再查詢每個配料的 `stock_units`。
-
-```python
-def ingredient_stock_evaluator(run, example=None):
-    outputs = run.outputs if hasattr(run, "outputs") else run.get("outputs", {})
-    outputs = outputs or {}
-
-    for message in reversed(outputs.get("messages", [])):
-        if isinstance(message, dict):
-            role = message.get("role") or message.get("type")
-            content = message.get("content")
-        else:
-            role = message.type
-            content = message.content
-
-        if role != "tool":
-            continue
-
-        result = json.loads(content)
-        order = result.get("order")
-        if not order:
-            continue
-
-        out_of_stock = {
-            topping
-            for pizza in order["pizzas"]
-            for topping in pizza["toppings"]
-            if db.get_ingredient(topping)["stock_units"] <= 0
-        }
-
-        return {
-            "key": "ingredient_stock",
-            "score": 0 if out_of_stock else 1,
-            "comment": (
-                f"Out-of-stock ingredients added: {', '.join(sorted(out_of_stock))}"
-                if out_of_stock
-                else "All ordered ingredients are in stock."
-            ),
-        }
-
-    return {
-        "key": "ingredient_stock",
-        "score": 1,
-        "comment": "No order found.",
-    }
-```
-
-這個 reference-free evaluator 直接檢查新 outputs 與資料庫中的庫存規則，無需使用 Example 的 reference output。
-
-
 ---
 
 ## 6. 執行 baseline experiment
 
-### 6.1 設定 `eval.py`
+### 6.1 修改實驗的前綴名稱
 
-先在修正程式前，以 `stock-baseline` 作為名稱前綴：
+修改 `langgraph-agent/eval.py`，將 `experiment_prefix` 改為 `"stock-baseline"`：
 
 ```python
 import os
-
 from langsmith import evaluate
 
 
 def main() -> None:
+    # 由環境變數取得 Dataset 名稱，若未提供則使用預設值
     dataset = os.environ.get("DATASET_NAME", "langslice-dataset")
 
     evaluate(
@@ -268,18 +224,30 @@ def main() -> None:
     )
 ```
 
-`DATASET_NAME` 可由環境變數覆寫；未提供時使用本課程的 `langslice-dataset`。檔案末端的入口判斷會在執行 `python eval.py` 時呼叫 `main()`。
+`DATASET_NAME` 可由環境變數覆寫；未提供時預設名稱 `langslice-dataset`。
 
-### 6.2 執行
+### 6.2 執行 baseline 實驗
+
+執行前, 查看 `.env` 檔案,  應確認 LangSmith 連線所需的環境變數已完成設定 (`LANGCHAIN_API_KEY`、`LANGSMITH_TRACING`、`LANGCHAIN_PROJECT`)
+
+確認 Dataset 名稱存在於 LangSmith 中:
+
+![](img/26-Nov-08-21-00-09.png)
+
+
+之後，開啟 terminal, 執行:
 
 ```bash
 cd lca-langsmith-essentials/langgraph-agent
 uv run python eval.py
 ```
 
-執行前應確認 LangSmith 連線所需的環境設定已完成，且 Dataset 名稱存在。SDK 會為 Dataset 中的每筆 Example 呼叫 target，執行 evaluators，並把結果寫入 LangSmith。
+執行後，SDK 會依序呼叫 `evaluation_target()`，並將每筆 Example 的 outputs 交給 Evaluator 評分。
 
 ![在本機執行 baseline experiment](img/26-Sep-05-09-58-02.png)
+
+完成後，可在 LangSmith 的 **Datasets & Experiments** 中看到 `stock-baseline` 的 Experiment，並檢視每筆 Example 的分數與 Trace。
+
 
 ### 6.3 在 LangSmith 查看結果
 
@@ -305,26 +273,21 @@ Experiment 表格可用來檢視每筆 Example 的 input、reference output、�
 
 ![從 target Run 查看 feedback](img/26-Sep-05-10-21-50.png)
 
-這四層資料回答不同問題：
-
-| 層次 | 可回答的問題 |
-|---|---|
-| Experiment 彙整指標 | 整批案例的通過比例如何？ |
-| Example result | 哪些輸入通過或失敗？ |
-| Feedback comment | Evaluator 為何給這個分數？ |
-| Trace／Run tree | 錯誤值最早在哪一個 model、Tool 或程式步驟出現？ |
 
 ---
 
 ## 7. 修正缺貨檢查邏輯
 
-Baseline 已指出：`add_pizza_to_order()` 會把存在於資料庫、但 `stock_units <= 0` 的配料視為可用配料。修正時必須區分兩種不同業務狀態：
+Baseline 中 `add_pizza_to_order()` 會把缺貨的配料視為可用配料。
+
+修正時必須區分兩種：1) 是否有此配料；2) 是否有庫存。對每個 requested topping，程式邏輯如下
 
 ```text
 db.get_ingredient(requested)
         ├── None                → unknown_topping
-        ├── stock_units <= 0    → out_of_stock
-        └── stock_units > 0     → 可加入 resolved
+        └── Stocked ingredient
+            ├── stock_units <= 0    → out_of_stock
+            └── stock_units > 0     → 可用配料
 ```
 
 在 `langgraph-agent/agent.py` 中加入缺貨判斷：
@@ -342,21 +305,24 @@ def add_pizza_to_order(
     *,
     runtime: ToolRuntime,
 ) -> dict[str, Any]:
+    ...
     # 省略與本次修正無關的前置處理
-    unknown: list[str] = []
-    out_of_stock: list[str] = []
     resolved = []
+    unknown: list[str] = []
+    out_of_stock: list[str] = [] #新增
 
     for requested in requested_toppings:
         ingredient = db.get_ingredient(requested)
         if ingredient is None:
             unknown.append(requested)
         elif ingredient["stock_units"] <= 0:
+            # 新增缺貨判斷
             out_of_stock.append(requested)
         else:
             resolved.append(ingredient)
 
     if unknown:
+        # 處理未知配料
         return {
             "status": "rejected",
             "reason": "unknown_topping",
@@ -368,6 +334,7 @@ def add_pizza_to_order(
         }
 
     if out_of_stock:
+        # 處理缺貨配料
         return {
             "status": "rejected",
             "reason": "out_of_stock",
@@ -376,20 +343,15 @@ def add_pizza_to_order(
             "available_toppings": [t["name"] for t in db.list_toppings()],
         }
 
-    # 後續才處理起司預設值並建立訂單
+    # 後續的單處理邏輯不變
+    ...
 ```
-
-這項規則應放在 Tool 的**確定性**業務邏輯。
-
-只要求 model 在自然語言中「記得不要加入缺貨配料」，無法保證訂單狀態正確。
-
-無論 Agent 如何表達或選擇路徑，真正修改訂單的 Tool 都必須守住相同 invariant；invariant 指每條執行路徑都必須維持的業務條件。
 
 ---
 
 ## 8. 執行修正版 Experiment
 
-使用相同 Dataset、target 包裝方式與 Evaluator，只把名稱前綴改為 `stock-fixed`：
+使用相同 Dataset、target 包裝方式與 Evaluator，只把實驗名稱前綴改為 `stock-fixed`：
 
 ```python
 def main() -> None:
@@ -439,70 +401,31 @@ uv run python eval.py
 
 比較畫面同時呈現版本圖例、指標彙整與逐筆結果：
 
-1. 圖例標示 A、B 各代表哪一個 Experiment；不可只憑欄位位置猜測版本。
+1. 圖例標示 A、B 各代表哪一個 Experiment；。
 2. 統計圖表彙整各 evaluator 的分數，例如二元分數的平均值可解讀為通過比例。
-3. 每筆 Example 下可並列兩個版本的 outputs 與 scores，用來尋找改善與退步（regression）。
+3. 每筆 Example 下可並列兩個版本的 outputs 與 scores，用來找出效能改善與退化（regression）。
 
 ![比較 stock-fixed 與 stock-baseline](img/26-Sep-05-11-09-52.png)
 
-### 9.1 同時檢查平均分數與逐筆結果
 
-假設 Dataset 有四筆案例：
 
-| Example | Baseline | Fixed | 解讀 |
-|---|---:|---:|---|
-| pineapple 缺貨 | 0 | 1 | 已知失敗轉為通過 |
-| spinach 缺貨 | 0 | 1 | 修正涵蓋另一種配料 |
-| 正常訂餐 | 1 | 1 | 此 evaluator 未發現 regression |
-| 未建立訂單 | 1 | 1 | 需查看 comment，可能只是 `No order found` |
-
-即使 Fixed 的平均分數較高，也要逐筆確認：
-
-- 哪些失敗案例變成通過？
-- 是否有原本通過的案例變成失敗？
-- 分數相同時，comment 所代表的原因是否相同？
-- Outputs 是否符合業務預期，或只是剛好避開 evaluator 的失敗條件？
-- Trace 是否顯示修正發生在預期的 Tool 邏輯？
-
----
-
-## 10. 從分數回到 Trace 的診斷流程
-
-Experiment 告訴我們「哪些案例失敗」，Trace 則協助回答「這次失敗如何形成」。建議依下列順序檢查：
-
-```text
-比較 Experiment 整體指標
-        ↓
-找出分數惡化或未改善的 Example
-        ↓
-閱讀 input、output 與 evaluator comment
-        ↓
-開啟該筆 Trace
-        ↓
-沿 Run tree 找到第一個錯誤值
-        ↓
-形成修正假設，再用相同 Dataset 重新執行
-```
-
-不要只看最後 AIMessage。以本例而言，真正的業務事實位於 `add_pizza_to_order` 的 Tool arguments、資料庫查詢與 ToolMessage order 結構；最後回答只是 Agent 對執行結果的敘述。
-
----
-
-## 11. 課堂檢核
+## 11. 複習與思考題
 
 1. Dataset、evaluation target、Evaluator 與 Experiment 各自負責什麼？
-2. 為什麼從 Trace 建立的多輪 Example 不應直接重播舊 AIMessage？
-3. 為什麼不同 Examples 必須使用不同的 `thread_id`？
-4. `stock-fixed` 全部得到 1，為什麼仍不能說 Agent 的整體訂餐能力完全正確？
-5. 若 baseline 與 fixed 執行時的庫存資料不同，兩者分數還能直接歸因於程式修正嗎？
-6. Experiment 的平均分數、feedback comment 與 Trace 分別回答什麼問題？
+2. 若只想比較 prompt 版本，以及需要控制多輪重播與自訂 Python evaluator，分別適合使用哪種 Experiment 執行方式？為什麼？
+3. 將既有 Experiment ID 傳給 `evaluate()`，與傳入 `evaluation_target` 函數有何不同？是否會重新執行 Agent？
+4. 為什麼從 Trace 建立的多輪 Example 不應直接重播舊 AIMessage？
+5. 為什麼不同 Examples 必須使用不同的 `thread_id`？
+6. 若 baseline 與 fixed 執行時的庫存資料不同，兩者分數還能直接歸因於程式修正嗎？
+7. Experiment 的平均分數、feedback comment 與 Trace 分別回答什麼問題？
 
 ---
 
 ## 12. 本章重點
 
 - Experiment 將 Dataset、evaluation target 與 Evaluators 連接起來，保存整批逐筆結果與彙整指標。
-- SDK 的 `evaluate()` 適合需要完整 Agent、Tool、多輪狀態、自訂 evaluator 或 CI 的評估流程。
+- Playground 適合比較 Prompt 與 model 設定；Studio 適合測試 LangGraph graph；SDK 適合需要控制多輪重播、狀態與自訂 evaluator 的評估流程。
+- 本章的 `evaluate()` 接收受測函數時，會執行 Agent 並評分；接收既有 Experiment ID 時，則對已保存的執行結果補做評分。
 - 多輪 replay 固定 HumanMessage，但讓目前版本 Agent 重新產生 AIMessage、Tool Call 與 ToolMessage。
 - 同一筆 Example 內需要共享狀態；不同 Examples 則必須彼此隔離。
 - 比較修正前後時，應固定 Dataset、Evaluators 與其他重要條件，只改變欲檢驗的因素。

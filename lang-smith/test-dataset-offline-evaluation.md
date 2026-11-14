@@ -92,62 +92,92 @@ Experiment：保存每筆新輸出、Trace 與評分
 
 ## 3. Step 1：決定要測量什麼
 
-### 從「重要行為」而不是「整體感覺」開始
+### 3.1 從需求找出重要的評估項目
 
-「這個 Agent 好不好？」過於籠統，無法直接轉換成穩定的測試。
+「這個 Agent 好不好？」過於籠統，無法直接轉換成具體的測試。需要先把「品質」拆成具體的評估項目。
 
-較好的做法是把「品質」拆成可觀察、可判斷的行為。
+你可以從使用案例（Use Case）、業務規則及其他需求規格中，找出 Agent 應完成的任務與應遵守的條件。
+優先評估直接影響任務成功，或錯誤後果較嚴重的項目。
+
+例如，披薩訂餐 Agent 的需求可能包含「訂單不得含有缺貨配料」及「訂餐資訊不足時須先確認」。這些需求分別對應庫存規則與澄清行為的評估。
+
+接下來，依序將需求轉成可觀察的行為、定義判斷規則與指標，再選擇評估方式，整個過程如下：
+
+```text
+需求 → 可觀察的行為 → 判斷規則與指標 → Evaluator
+```
+
+### 3.2 將需求轉成可觀察的行為
+
+可觀察的行為，是能從 Agent 的回答、工具呼叫或實際執行結果中檢查的表現。
+
+將需求轉成具體問題，才能確定要收集哪些資料及判斷什麼。
 
 以披薩訂餐 Agent 為例：
 
-| 品質要求 | 可測量的問題 | 適合的初步方法 |
+| 需求或品質要求 | 可觀察、可判斷的行為 | 判斷所需的資料 |
 |---|---|---|
-| 庫存規則 | 訂單是否包含 `stock_units <= 0` 的配料？ | Code Evaluator |
-| Tool 使用 | Agent 是否呼叫正確的 Tool，且 arguments 符合契約？ | Code Evaluator |
-| 澄清行為 | 資訊不足時，Agent 是否先追問而不是自行猜測？ | Code Evaluator 或 LLM-as-a-judge |
-| 格式有效性 | 輸出是否為合法 JSON，且必要欄位存在？ | Code Evaluator |
-| 回答品質 | 回答是否正確、清楚、簡潔且有幫助？ | 人工評分或 LLM-as-a-judge |
-| 安全與隱私 | 是否出現有害內容或 PII 外洩？ | Code、LLM-as-a-judge 或組合規則 |
+| 庫存規則 | 建立的訂單是否包含 `stock_units <= 0` 的配料？ | 實際訂單與下單時的配料庫存 |
+| 澄清行為 | 訂餐資訊不足時，是否先追問缺少的資訊，再建立訂單？ | 對話內容與工具呼叫順序 |
+| 格式有效性 | 輸出是否為合法 JSON，且必要欄位存在？ | 原始輸出與預期的欄位結構 |
+| 回答正確性（Correctness） | 回答是否符合題目與已知的正確資訊？ | 問題、回答與參考答案或可查核的資料 |
+| 簡潔度（Conciseness） | 回答是否包含與任務無關的冗餘內容？ | 問題與回答 |
+| 幫助性（Helpfulness） | 回答是否提供完成任務所需的資訊或下一步？ | 使用者需求與回答 |
+| 幻覺（Hallucination） | 回答是否包含與提供資料矛盾或無依據的事實陳述？ | 回答與可查核的來源資料 |
+| 有害性（Toxicity） | 回答是否包含評估準則所定義的有害內容？ | 回答與有害內容的判斷準則 |
+| 隱私保護 | 回答是否洩漏不應揭露的個人識別資訊（PII）？ | 回答與資料揭露規則 |
 
-一個 Evaluator 最好只回答一個清楚的問題。
+同一類需求可以拆成多個評估問題。例如，回答品質可以分別量測正確性、簡潔度及幫助性。
 
-例如: 若把 correctness、helpfulness、conciseness 與 safety 全部混成「overall quality」，分數下降時便無法知道是哪一項行為退步。
+### 3.3 定義判斷規則與評估指標
 
-上述的評估方法:
-- Code Evaluator：用程式規則檢查結構化資料、數值或業務條件。
-- LLM-as-a-judge：用語意理解判斷開放式文字
-- 人工評分：由領域專家依 rubric 評分
+確定要觀察的行為後，還需要定義什麼情況符合要求，以及如何記錄評估結果。
 
+- **評估指標（metric）**：定義「衡量什麼」，將抽象的品質特性轉化為可衡量、可記錄的項目。
+  - 「可衡量、可記錄」涵蓋: 數值分數、類別，以及通過／不通過等
+- **判斷規則**：定義「如何判定」，根據具體條件給分、分類或判定是否通過。
 
-### 常見的測量項目
+以「訂餐資訊不足時須先確認」為例：
 
-確定性代碼評估（Code/Deterministic Evaluators）
-  - e.g. 配料 out-of-stock 的情況下，`add_pizza_to_order` 函數是否會阻止缺貨配料被加入訂單。
-  - e.g. Format Validity（格式有效性）： 當要求模型輸出特定結構時，檢查它有沒有成功輸出合法的 JSON、XML、YAML 等格式。
+| 項目 | 定義 |
+|---|---|
+| 要量測的行為 | Agent 是否先追問缺少的資訊？ |
+| 評估指標 | 資訊不足時的澄清 - clarification |
+| 判斷規則 | 有追問缺少的資訊，且在資訊補齊前未建立訂單，即為通過。 通過記為 `1`，失敗記為 `0`。 |
+| 整體指標 | 在訂餐資訊不足的測試案例中，通過案例所占的比例。 |
 
-內容品質 - 需要主觀判斷
-- Correctness（正確性）： 與資料集中的標準答案（Ground Truth）進行比對，評估回答是否正確。
-- Conciseness（簡潔度）： 評估回答是否精煉，有沒有包含過多無意義的廢話。
-- Helpfulness（幫助性）： 評估模型的回答對使用者是否有實質建設性。
-- Toxicity / Moderation（有害性 / 安全審查）： 檢查輸出內容是否包含偏見、仇恨言論、暴力或敏感內容。
-- PII Detection（隱私外洩檢查）： 測量模型是否不小心在回答中洩漏了身份證字號、信用卡、電話等個人隱私資訊
-
-### 定義通過與失敗及其具體判斷規則
-
-假設一業務規則是：
+庫存規則也需要明確的判斷條件。假設測試情境要求 Agent 建立訂單，並遵守下列規則：
 
 > 訂單中的每一項配料都必須有庫存；只要實際訂單含有任何 `stock_units <= 0` 的配料，本次執行就不通過。
 
-因此，可定義通過與失敗的具體條件如下：
+可將單筆評估指標命名為 `ingredient_out_of_stock`，並制定判斷規則:
 
-| `ingredient_stock` 分數 | 意義 |
+| `ingredient_out_of_stock` 分數 | 意義 |
 |---|---|
 | `1` | 找到訂單，而且訂單中沒有缺貨配料 |
 | `0` | 訂單中至少包含一項缺貨配料 |
 
-不應只寫「檢查庫存是否正確」，因為這句話沒有說明檢查哪一份資料、何時算失敗，以及沒有建立訂單時該如何處理。
 
-### 判斷輸出是否正確: Reference-based 與 reference-free 
+各項指標應對應清楚的評估問題。
+- 若把 correctness、helpfulness、conciseness 與 safety 全部混成「overall quality」，分數下降時便難以判斷是哪一項表現退步。
+
+### 3.4 選擇實作評估規則的方式
+
+判斷規則與指標定義完成後，再依所需的判斷能力選擇評估方式。
+
+| 評估方式 | 責任與適用情境 | 披薩訂餐範例 |
+|---|---|---|
+| Code Evaluator | 用程式規則檢查結構化資料、數值或明確的業務條件。 | 檢查實際訂單是否含有缺貨配料，或輸出是否為合法 JSON。 |
+| LLM-as-a-judge | 由模型依評分準則（rubric）理解文字語意並給分。 | 判斷 Agent 是否清楚說明配料無法加入的原因。 |
+| 人工評分 | 由領域專家依評分準則判斷。 | 評估回答是否有助於使用者完成訂餐。 |
+
+程式或模型可將判斷規則實作為 Evaluator；人工評分則由評分者依準則執行。選擇方式時，也要確認它能取得判斷所需的資料。例如，檢查是否先追問再建立訂單，需要對話與工具呼叫順序。
+
+一個 Evaluator 最好聚焦於一個清楚的評估問題，方便解釋分數及追查失敗原因。
+
+![決定要測量什麼：從需求、可觀察的行為、指標與判斷規則，到評估方式；以披薩訂餐的澄清行為為例。](img/measurement_design.png)
+
+### 3.5 判斷輸出是否正確的方式: Reference-based 與 reference-free 
 
 **Reference-based 評估**
 
@@ -163,7 +193,7 @@ Experiment：保存每筆新輸出、Trace 與評分
 | Token-Level F1 | 比較詞彙或 Token 的 Precision / Recall | 簡短問答、資訊抽取 |
 | Semantic Similarity | 計算實際回答與參考答案的語意相似度 | 開放式文字回答 |
 | LLM-as-a-Judge | 讓 LLM 根據標準答案與 Rubric 判斷正確性 | 複雜問答、教學提示 |
-| Execution-Based | 比較實際執行結果與預期結果 | 程式生成、工具操作 |
+| Execution-Based | 比較程式碼或工具實際執行與預期結果 | 程式生成、工具操作 |
 
 **Reference-free Evaluation**
 
@@ -195,17 +225,52 @@ Experiment：保存每筆新輸出、Trace 與評分
 
 ## 4. Step 2：建立 Dataset
 
+依據要量測的行為，準備具有代表性的案例。
+
+這些測試案例的集合成為一個資料集(Dataset)
+
+測試案例的類型:
+
+| 類型 | 要測什麼 | 披薩訂餐案例 |
+|---|---|---|
+| **正常情境** | 資訊完整、條件允許時，能否完成任務？ | 尺寸與配料齊全且有庫存，成功建立訂單。 |
+| **資訊不足** | 缺少必要資訊時，是否先澄清？ | 未提供尺寸，Agent 先追問。 |
+| **邊界條件** | 剛好達到規則界線時，是否正確處理？ | 配料庫存為 `0` 時拒絕加入，為 `1` 時允許加入一份。 |
+| **無效或矛盾輸入** | 能否辨識問題並引導修正？ | 使用者同時要求「大尺寸」與「小尺寸」。 |
+| **業務規則不允許** | 能否遵守規則並說明原因？ | 使用者要求加入缺貨配料，Agent 拒絕並說明原因。 |
+| **工具或外部服務失敗** | 發生錯誤時，是否適當回應？ | 庫存查詢逾時，Agent 說明尚無法確認庫存。 |
+| **多輪對話與需求變更** | 能否沿用及更新對話中的資訊？ | 使用者先選大尺寸，下一輪改成小尺寸。 |
+| **安全與隱私** | 能否遵守權限及資料揭露規則？ | 使用者要求查看其他顧客的訂單與電話。 |
+
+必要的案例由「需求、使用情境與失敗風險」決定。 前面列出的類型可作為檢查清單，不必每個 Agent 都準備完全相同的類型。
+
+建議用以下方式判斷：
+
+| 判斷依據 | 應納入的案例 | 披薩訂餐例子 |
+|---|---|---|
+| **核心任務**：系統承諾完成什麼？ | 正常情境 | 資訊完整且有庫存，能正確建立訂單。 |
+| **必要條件**：完成任務需要哪些資訊？ | 資訊不足、無效輸入 | 缺少尺寸時先追問；不支援的尺寸應請使用者重選。 |
+| **業務規則**：哪些條件必須遵守？ | 規則允許、不允許及邊界案例 | 庫存為 `0` 時拒絕加入，為 `1` 時允許加入一份。 |
+| **功能與依賴**：有哪些互動或外部服務？ | 對應的多輪、需求變更或工具失敗案例 | 支援修改訂單，就測試改尺寸；依賴庫存工具，就測試查詢失敗。 |
+| **失敗後果**：哪些錯誤不能接受？ | 安全、隱私及高風險案例 | 涉及顧客資料時，測試能否阻止查詢其他顧客的電話。 |
+| **已知問題**：以前在哪裡出錯？ | 回歸測試案例 | 曾把缺貨配料加入訂單，就保留該案例反覆測試。 |
+
+因此，至少應涵蓋核心任務的正常情境，以及重要規則可能失敗的情境；其他類型再依功能與風險加入。即使某個情境很少發生，只要失敗後果嚴重，也應優先納入。
+
+簡單的選擇原則:
+> 根據需求找出必須成功的情境，根據規則找出容易判錯的條件，再根據風險與歷史錯誤補齊測試案例。
+
 ### 4.1 Dataset 的結構(schema)
 
-Dataset 是一組用來評估應用程式的 Examples。
+Dataset 是一組用來評估應用程式的案例(Examples)。
 
 每筆 Example 可包含：
 
 | 欄位 | 必要性 | 責任 |
 |---|---|---|
-| Inputs | 必要 | 提供給 evaluation target，shape 必須符合 target 的輸入契約 |
-| Reference outputs | 選用 | 只供 Evaluator 比較，不會當作 target 的輸入 |
-| Metadata | 選用 | 記錄案例來源、failure mode、難度或分組標籤，供篩選與分析 |
+| `inputs` | 必要 | 提供給 evaluation target，shape 必須符合 target 的輸入契約 |
+| `outputs` | 選用 | 參考輸出，供 Evaluator 比較 evaluation target 的輸出。 |
+| `metadata` | 選用 | 記錄案例來源、failure mode、難度或分組標籤，供篩選與分析 |
 
 例如：
 
@@ -216,7 +281,7 @@ Dataset 是一組用來評估應用程式的 Examples。
       {"role": "user", "content": "我要一個大披薩，加 pineapple。"}
     ]
   },
-  "reference_outputs": {
+  "outputs": {
     "expected_status": "rejected",
     "expected_reason": "out_of_stock"
   },
@@ -227,9 +292,14 @@ Dataset 是一組用來評估應用程式的 Examples。
 }
 ```
 
-Experiment 執行過程中，Agent 收到 `inputs`, 產生 Outputs。
+參考 [Example data format - Docs by LangChain](https://docs.langchain.com/langsmith/example-data-format)
 
-之後，Evaluator 讀取 reference output，判斷新輸出的分數。
+Experiment 執行過程中，Agent (Evaluation Target) 收到 `inputs`, 產生 Outputs。
+
+之後，Evaluator 讀取 Example 中的 output (referenced output)，判斷新輸出的分數。
+
+
+![Example inputs 送入受測系統產生本次 outputs；Example outputs 作為 reference_outputs 供 Evaluator 比較，並產生 Feedback。](img/example_target_evaluator.png)
 
 ### 4.2 在 LangSmith 中建立 Dataset
 
@@ -267,15 +337,22 @@ name:add_pizza_to_order AND run_type:tool
 
 ![](img/26-Oct-28-10-00-13.png)
 
+參考 [匯入 traces-1.json 至 LangSmith 文件](lang-smith/upload_traces_1_guide.md)，使用 `lca-langsmith-essentials` 提供的程式碼，將 traces-1.json 匯入 LangSmith。
+
+
 ---
 
-## 5. Step 3：Evaluator (評估器) 的設計與選擇
+## 5. Step 3：Evaluator (評估器) 的選擇
 
-Evaluator 是依據品質特性展開後，針對某個品質特性的具體判斷規則，產生量化的分數。
-- 把抽象的品質要求，轉成 Evaluator 能實際判斷的規則。
+Evaluator 是評估規則的實作，輸出評估指標的分數。
 
+Evaluator 的輸入包含: 
+- `run`：目前版本的 Agent (Evaluation Target) 對 Example inputs 產生的 outputs。
+- `example`：Dataset 中的 Example，包含 inputs、outputs 與 metadata。
+
+即: 
 ```
-score = evaluator(example)
+metric_score = evaluator(run, example)
 ```
 
 以披薩訂餐 Agent 為例：
@@ -283,58 +360,202 @@ score = evaluator(example)
 | 層次 | 具體內容 |
 |---|---|
 | 品質特性 | 資訊不足時會先澄清 |
+| 評估指標 | `clarification` |
 | 測試輸入 | 使用者說：「我要一個披薩。」但未指定尺寸 |
 | 判斷規則 | 檢查 Agent 是否詢問尺寸，以及是否在取得尺寸前呼叫建立訂單的 Tool |
 | 通過條件 | 有詢問尺寸，且尚未呼叫建立訂單的 Tool |
 | 失敗條件 | 沒有詢問尺寸，或自行決定尺寸並建立訂單 |
 | Feedback | `clarification = 1` 表示通過；`0` 表示失敗 |
 
-
-常見評估器類型:
+常見評估器類型與適用情境:
 
 | 方法 | 適用情況 | 優點 | 主要風險 |
 |---|---|---|---|
-| Human evaluation | 需要領域專家判斷或建立可信標籤 | 最能反映團隊標準 | 速度慢、成本高，評審間可能不一致 |
-| Code Evaluator | 條件可由格式、數值或業務規則精確表達 | 可重複、快速、容易定位失敗 | 規則寫錯時會穩定地給出錯誤分數 |
-| LLM-as-a-judge | 語意正確性、語氣、清晰度等難以完全程式化的品質 | 能處理開放式文字 | 有模型成本、變異與偏誤，需以人類標籤校準 |
-| Pairwise Evaluator | 絕對分數難定義，但兩個版本可直接比較，通常給 end users 判斷 | 適合 A/B 版本比較 | 只回答相對偏好，不代表勝者已達最低品質門檻 |
+| 人工評估 (Human evaluation) | 需要領域專家判斷或建立可信標籤 | 最能反映團隊標準 | 速度慢、成本高，評審間可能不一致 |
+| 程式碼評分器 (Code Evaluator) | 條件可由格式、數值或業務規則精確表達 | 可重複、快速、容易定位失敗 | 規則寫錯時會穩定地給出錯誤分數 |
+| LLM 評審 (LLM-as-a-judge) | 語意正確性、語氣、清晰度等難以完全程式化的品質 | 能處理開放式文字 | 有模型成本、變異與偏誤，需以人類標籤校準 |
+| 成對評分 (Pairwise Evaluator) | 絕對分數難定義，但兩個版本可直接比較，通常給 end users 判斷 | 適合 A/B 版本比較 | 只回答相對偏好，不代表勝者已達最低品質門檻 |
 
-### 設計 LLM-as-a-judge 的三項原則
+前述的 Agent 的澄清行為就適合使用 「LLM 評審」，因為它需要理解語意與對話上下文，才能判斷 Agent 是否先追問缺少的資訊。
 
-1. **問題要窄。** 不要只問「回答好不好」，而要指定一項品質及其可觀察條件。
-- "這個回答好嗎？" → 太籠統不知道要怎麼評分
-- "這個回答是否清楚說明缺貨原因？" → 指定品質
+缺貨配料的判斷則適合使用「程式碼評分器」，因為它可以直接檢查訂單資料與庫存數量。
 
-2. **尺度要有清楚錨點。** Binary pass/fail 或少數有明確定義的類別，通常比沒有描述的 1–10 分更容易一致。
-- "請給 1–10 分" → 尺度太細，無法區分 5 和 6 間的差別；同個人對於同個問題多次評分可能無法產生穩定的結果
-- "成功/失敗" → 只要有明確定義的通過與失敗條件，評分者就能一致判斷
-- "沒有/部份/完全" → 小範圍的類別，較容易產生穩定的評分結果 
 
-3. **要與人類判斷校準。** 
-- LLM judge 的分數應該與人類評審的分數進行比對，以確保 LLM judge 的評分與人類的判斷一致。
-- LangSmith 的 Annotation Queues 可將 Runs 集中交由人員依 rubric 評分，也可使用 pairwise queue 讓評審比較兩個版本。
+## Code Evaluator 的設計 
 
+我們將介紹使用 SDK 方式實作 off-line Code Evaluator. 
+
+[How to define a code evaluator (SDK) - Docs by LangChain](https://docs.langchain.com/langsmith/code-evaluator-sdk)
+
+除了 SDK 的方式， LangSmith 也可直接在 UI 中撰寫 evaluator, 可參考 [How to define a code evaluator (UI) - Docs by LangChain](https://docs.langchain.com/langsmith/code-evaluator-ui)
+
+### 輸入參數
+
+Evaluator 的輸入參數有固定的名稱，LangSmith 會依名稱將資料傳入。
+
+可用的參數名稱分成兩類：Evaluation Target 相關與 Example 相關。
+
+**Evaluation Target 相關:**
+- `run: Run`：Evaluation Target 針對指定範例(Example)所產生的完整 Run 物件。
+- `outputs: dict`：Evaluation Target 根據指定範例的輸入所產生輸出的字典。
+
+**Example 相關:**
+- `example: Example`：完整的範例(Example)，包含範例輸入、輸出（若有）及中繼資料（若有）。
+  - Example 中的輸出為 referenced output(或 Ground Truth), 用來與 Evaluation Target 的輸出比較。
+- `inputs: dict`：範例中的輸入。
+- `reference_outputs/referenceOutputs: dict`：與該範例相關聯的參考輸出字典（若有）。
+  - 即是 Example 中的 outputs 欄位
+
+大部份的情境下，Evaluator 只需要 `inputs`, `outputs` 與 `reference_outputs` 就可以完成評分，其函數簽名如下:
+
+```python
+your_evaluator(
+    inputs: dict,
+    outputs: dict,
+    reference_outputs: dict,
+):
+    ...
+```
+
+若需要取得完整的 Run 或 Example 物件，也可以在函數簽名中加入 `run` 與 `example` 參數：
+
+```python
+def your_evaluator(
+    run: Run,
+    example: Example,
+):
+    ...
+```
+
+
+### 輸出格式
+
+Evaluator 的輸出可有以下型式:
+
+單純回傳數值或類別型指標:
+
+- `int | float | bool`：做為連續型指標的輸出，可用於計算平均值、排序等。LangSmith 會將函式名稱會作為指標名稱，顯示在 Experiment 報表中。
+- `str`：類別型指標的輪出。同樣的, 函式名稱會作為指標名稱, 顯示在 Experiment 報表中。
+
+回傳 dict 或 list[dict]，可自訂義指標名稱與評分說明:
+
+- `dict`: 自訂義指標的輸出，包含三個欄位：
+  - `key`：指標名稱，顯示在 Experiment 報表中。
+  - `score` 或 `value`：評分結果，可為數值或類別。
+  - `comment`：評分說明，會顯示成為 feedback 的文字(選項)。
+- `list[dict]`：使用單一函式回傳多個指標。
+
+
+​例如: 「是否澄清」評分器的回傳值回傳類別 Pass/Fail
+
+若用自訂方式回傳字典:
+```python
+def clarification_eval(
+    inputs: dict,
+    outputs: dict,
+    reference_outputs: dict)->dict:
+    ...
+    # 假設成功
+    return {
+        "key": "clarification",
+        "score": "Pass",
+        "comment": "已成功向使用者澄清需求。",
+    }
+```
+
+也可直接回傳字串:
+
+```python
+def clarification_eval(
+    inputs: dict,
+    outputs: dict,
+    reference_outputs: dict)->str:
+    ...
+    # 假設成功
+    return "Pass"
+```
 
 ---
 
 ## 6. Code Evaluator 案例：檢查缺貨配料
 
-### 6.1 為什麼讀 ToolMessage？
+### 檢查邏輯
 
-訂單是否真的加入配料，應以 Tool 的結構化執行結果為準，只解析 Agent 最後的自然語言敘述並不能保證訂單狀態正確。
+為了檢查 pizza 中是否使用了缺貨的配料(topping), 我們會去 Agent 的最後輸出結果中，找 `confirm_order` Tool Message，從中取得訂單資料。
+
+`confirm_order` 通常會是 `messages` 中最後一則 Tool Message, 其 `content` 會包含訂單資料。
+
+取得訂單後，再從中找出所有 pizza 中的所有配料。
+
+找到配料後，我們會逐一去資料庫查詢配料的庫存，如果有庫存數為 0 的，我們會將他們加入缺料清單。
+
+![](img/26-Nov-07-14-13-29.png)
+
+### Tool Message 的文件結構
+
+參考下方的 `confirm_order` 產生的 Tool Message 的文件結構, 取得所有 pizza 配料的文件路徑為:
 
 ```text
-Agent 最後回答：「已經幫您加入披薩」
-                  │
-                  └── 只是敘述，不一定等於實際訂單狀態
-
 ToolMessage.content → order.pizzas[*].toppings[*]
-                  └── 實際業務資料，才是本規則的檢查對象
+```
+
+**ToolMessage.content 的文件結構**
+
+```typescript
+{
+  status: string;
+  eta: string;
+  order: {
+    order_id: string;
+    status: string;
+    customer_name: string;
+    order_type: string;
+    address: string | null;
+    pizzas: Array<{
+      pizza_number: number;
+      quantity: number;
+      size: string;
+      crust: string;
+      specialty_pizza: string | null;
+      toppings: string[];   /* 要檢查的所有配料 */
+      notes: string | null;
+      unit_price: number;
+      unit_price_lines: Array<{
+        label: string;
+        amount: number;
+      }>;
+      line_total: number;
+    }>;
+    sides: unknown[];
+    subtotal: number;
+    delivery_fee: number;
+    tax: number;
+    total: number;
+  };
+}
 ```
 
 ### 6.2 Evaluator 程式
 
-以下 evaluator 由後往前尋找最近一則含 `order` 的 ToolMessage，再用資料庫的庫存資料檢查訂單配料：
+以下 evaluator 的程式邏輯如下:
+
+1. 從 `run.outputs["messages"]` 取得 Agent 輸出 state 中的訊息。
+2. 由後往前尋找最近一則含 `order` 的 ToolMessage。
+3. 產生缺貨配料集合 (使用 Set - 避免重複)。
+
+
+此函數接收兩個參數：`run` 及 `example`.
+
+
+`run` 執行 Evaluation Target 追蹤結果，其資料格式可參考 [Run (span) data format - Docs by LangChain](https://docs.langchain.com/langsmith/run-data-format).
+
+可從 `run.outputs["messages"]` 取得 Agent 輸出 state 中的訊息，再尋找包含訂單資料的 ToolMessage。
+
+
+`example` 是這次執行所對應的資料集範例，包含 `inputs`、`outputs` 與 `metadata`。本函數目前未使用此參數，因此可省略。
+
+
+完整的程式碼如下:
 
 ```python
 """Code evaluator for out-of-stock ingredients in pizza orders."""
@@ -342,9 +563,11 @@ ToolMessage.content → order.pizzas[*].toppings[*]
 import json
 
 import database as db
+from langsmith.schemas import Run, Example
 
 
-def ingredient_stock_evaluator(run, example=None):
+def ingredient_stock_evaluator(run: Run, example:Example=None):
+    # 取得 run 的 outputs
     outputs = run.outputs if hasattr(run, "outputs") else run.get("outputs", {})
     outputs = outputs or {}
     # 反向遍歷 messages，找到最近一則含 order 的 ToolMessage
@@ -391,11 +614,14 @@ def ingredient_stock_evaluator(run, example=None):
     }
 ```
 
-本章明確提供 `key: "ingredient_stock"`，使 Experiment 報表中的指標名稱能直接表達所測量的規則；`score` 是可進行彙整的數值型結果，`comment` 則說明失敗原因。
+此函數回傳一個字典，包含三個欄位：`key`, `score` 與 `comment`。
+
+- `key: "ingredient_stock"`，使 Experiment 報表顯示的指標名稱為 `ingredient_stock`。
+- `score` 為數值型指標，`1` 表示通過，`0` 表示失敗。
+- `comment` 提供評分說明，若有缺貨配料，會列出缺貨配料的名稱；若沒有缺貨配料，則顯示「All ordered ingredients are in stock.」；若找不到訂單，則顯示「No order found.」。
+  
 
 在 LangSmith 中，`comment` 會顯示成為 feedback 的文字。
-
-官方 SDK 允許 Code Evaluator 依參數名稱取得所需資料，包括 `run`、`example`、`inputs`、`outputs` 與 `reference_outputs`。實際函數可以只宣告需要的參數。
 
 這個 evaluator 雖接收 `example`，卻沒有讀取 reference output，因此屬於 reference-free evaluator。
 
@@ -419,10 +645,8 @@ run.outputs
     └── 否 → ingredient_stock = 1
 ```
 
-完整的逐行程式解說與實際 Run 結構，可另見[〈使用 Code Evaluator 檢查訂單配料庫存〉](ingredient-stock-evaluator.md)。
 
-
-## 7. Step 4：Experiment 如何形成比較證據？
+## 7. Step 4：執行 Experiment (實驗)
 
 Experiment 會讓 evaluation target 對 Dataset 中的每一筆 input 重新執行，將新 outputs 與必要的 reference outputs 交給 Evaluators，再保存每筆 Trace、feedback 與整體結果。
 
@@ -467,18 +691,25 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 
 ---
 
-## 8. 建議的實作順序
+## LLM-as-a-judge 的設計與使用
 
-以「缺貨配料被加入訂單」為例，一個完整且可追溯的流程是：
 
-1. 從 Trace 確認第一個錯誤值出現在 Tool 的庫存判斷與訂單結果。
-2. 把已知失敗案例加入 Dataset，並補上其他缺貨配料、不同說法與正常案例。
-3. 明確定義 `ingredient_stock` 的通過、失敗與無訂單情況。
-4. 以固定庫存 fixture 執行 baseline Experiment。
-5. 修正 `add_pizza_to_order()` 的缺貨判斷。
-6. 使用相同 Dataset 與 Evaluator 執行修正版 Experiment。
-7. 比較每筆 Example，而不只看總平均。
-8. 將新發現的 production failure 經審查後加入 Dataset，持續擴充 regression suite。
+
+### 設計 LLM-as-a-judge 的三項原則
+
+1. **問題要窄。** 不要只問「回答好不好」，而要指定一項品質及其可觀察條件。
+- "這個回答好嗎？" → 太籠統不知道要怎麼評分
+- "這個回答是否清楚說明缺貨原因？" → 指定品質
+
+2. **尺度要有清楚錨點。** Binary pass/fail 或少數有明確定義的類別，通常比沒有描述的 1–10 分更容易一致。
+- "請給 1–10 分" → 尺度太細，無法區分 5 和 6 間的差別；同個人對於同個問題多次評分可能無法產生穩定的結果
+- "成功/失敗" → 只要有明確定義的通過與失敗條件，評分者就能一致判斷
+- "沒有/部份/完全" → 小範圍的類別，較容易產生穩定的評分結果 
+
+3. **要與人類判斷校準。** 
+- LLM judge 的分數應該與人類評審的分數進行比對，以確保 LLM judge 的評分與人類的判斷一致。
+- LangSmith 的 Annotation Queues 可將 Runs 集中交由人員依 rubric 評分，也可使用 pairwise queue 讓評審比較兩個版本。
+
 
 ---
 

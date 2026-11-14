@@ -68,10 +68,12 @@
   - [使用 LangSmith Trace 與 Studio 除錯 (Debugging)](./lang-smith/debugging.md)
 - 資料集(Datasets)、評估器(Evaluators)與實驗(Experiments)
   - [Dataset and the off-line evaluation](./lang-smith/test-dataset-offline-evaluation.md)
-    - 補充：[人工標註與合成案例](./lang-smith/dataset-annotation-and-synthetic-examples.md)
-    - [使用 Code Evaluator 檢查訂單配料庫存](./lang-smith/ingredient-stock-evaluator.md)
-  - [Code Evaluator](./lang-smith/ingredient-stock-evaluator.md)
+    - [補充: 檢查訂單配料庫存程式說明](./lang-smith/ingredient-stock-evaluator.md)
+    - [補充: 人工標註與合成案例](./lang-smith/dataset-annotation-and-synthetic-examples.md)
+    - [Guided Lab：匯入 Trace 並建立 Dataset Examples](./lang-smith/trace_to_dataset_guided_lab.md)
   - [Experiment](./lang-smith/experiment.md)
+  - [LLM-as-a-judge Evaluator](./lang-smith/llm_as_judge_evaluator.md)
+    - [Demo: 使用 LLM-as-a-judge Evaluator 判斷 Agent 是否有追問使用者](https://github.com/hychen39/langslice-pizza-agent/tree/main/langgraph-agent/llm-as-judge.ipynb)
   
 
 
