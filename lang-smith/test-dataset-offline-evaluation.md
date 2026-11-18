@@ -19,7 +19,7 @@
 
 ## 1. 為什麼需要離線評估？
 
-Tracing 可以協助開發者回答「這一次執行發生了什麼」，但單一 Trace 無法回答下列問題：
+Tracing 可以協助開發者回答「這一次執行發生了什麼」，但「離線評估」可以回答以下問題:
 
 - 這個錯誤在不同輸入中出現的頻繁次數？
 - 修正某段 Tool 邏輯後，原本的錯誤是否真的消失？
@@ -55,12 +55,12 @@ Online evaluation 找到的新問題，可以整理成 Dataset examples，再納
 
 ## 2. 離線評估的四個步驟
 
-一套可解釋的評估流程包含四個步驟：
+一套**可解釋(explainable)**的評估流程包含四個步驟：
 
 1. 決定要測量什麼（measurement）。
-2. 建立 Dataset。
+2. 準備與建立 Dataset。
 3. 建立 Evaluator。
-4. 執行 Experiment。
+4. 執行 Experiment (Evaluator + Dataset)。
 
 它們的關係如下：
 
@@ -83,8 +83,7 @@ Evaluator：依量測規則產生 feedback
 Experiment：保存每筆新輸出、Trace 與評分
 ```
 
-執行 Experiment 時，LangSmith 會讓 evaluation target 對 Dataset 中的每一筆 input 重新執行，將新 outputs 與必要的 reference outputs 交給 Evaluators，以得到評分結果。
-這些結果可在 LangSmith 中看到。
+執行 Experiment 時，LangSmith 會讓 evaluation target 對 Dataset 中的每一筆 input 重新執行，將新 outputs 與必要的 reference outputs 交給 Evaluators，以得到評分結果。這些結果可在 LangSmith 中看到。
 
 ![品質標準定義行為與通過條件，Evaluator 將其具體化為評分規則；Dataset、量測對象及 Experiment 呈現測試資料流與結果保存。](img/evaluation_relationships.png)
 
@@ -96,15 +95,18 @@ Experiment：保存每筆新輸出、Trace 與評分
 
 「這個 Agent 好不好？」過於籠統，無法直接轉換成具體的測試。需要先把「品質」拆成具體的評估項目。
 
-你可以從使用案例（Use Case）、業務規則及其他需求規格中，找出 Agent 應完成的任務與應遵守的條件。
+你可以根據使用案例（Use Case）描述的預期行為與結果，以及驗收準則（Acceptance Criteria），找出具體的評估項目。
+
 優先評估直接影響任務成功，或錯誤後果較嚴重的項目。
 
-例如，披薩訂餐 Agent 的需求可能包含「訂單不得含有缺貨配料」及「訂餐資訊不足時須先確認」。這些需求分別對應庫存規則與澄清行為的評估。
+例如: 
+
+- 從「使用者未指定尺寸時，Agent 應先詢問尺寸，並在取得尺寸後才建立訂單」這項驗收準則，可以找出「資訊不足時是否先澄清」這個評估項目。
 
 接下來，依序將需求轉成可觀察的行為、定義判斷規則與指標，再選擇評估方式，整個過程如下：
 
 ```text
-需求 → 可觀察的行為 → 判斷規則與指標 → Evaluator
+需求 → 可觀察的行為 → 判斷規則與指標(metric) → Evaluator
 ```
 
 ### 3.2 將需求轉成可觀察的行為
@@ -146,7 +148,9 @@ Experiment：保存每筆新輸出、Trace 與評分
 | 判斷規則 | 有追問缺少的資訊，且在資訊補齊前未建立訂單，即為通過。 通過記為 `1`，失敗記為 `0`。 |
 | 整體指標 | 在訂餐資訊不足的測試案例中，通過案例所占的比例。 |
 
-庫存規則也需要明確的判斷條件。假設測試情境要求 Agent 建立訂單，並遵守下列規則：
+庫存規則也需要明確的判斷條件。
+
+假設測試情境要求 Agent 建立訂單，並遵守下列規則：
 
 > 訂單中的每一項配料都必須有庫存；只要實際訂單含有任何 `stock_units <= 0` 的配料，本次執行就不通過。
 
@@ -168,10 +172,8 @@ Experiment：保存每筆新輸出、Trace 與評分
 | 評估方式 | 責任與適用情境 | 披薩訂餐範例 |
 |---|---|---|
 | Code Evaluator | 用程式規則檢查結構化資料、數值或明確的業務條件。 | 檢查實際訂單是否含有缺貨配料，或輸出是否為合法 JSON。 |
-| LLM-as-a-judge | 由模型依評分準則（rubric）理解文字語意並給分。 | 判斷 Agent 是否清楚說明配料無法加入的原因。 |
+| LLM-as-a-judge Evaluator | 由模型依評分準則（rubric）理解文字語意並給分。 | 判斷 Agent 是否清楚說明配料無法加入的原因。 |
 | 人工評分 | 由領域專家依評分準則判斷。 | 評估回答是否有助於使用者完成訂餐。 |
-
-程式或模型可將判斷規則實作為 Evaluator；人工評分則由評分者依準則執行。選擇方式時，也要確認它能取得判斷所需的資料。例如，檢查是否先追問再建立訂單，需要對話與工具呼叫順序。
 
 一個 Evaluator 最好聚焦於一個清楚的評估問題，方便解釋分數及追查失敗原因。
 
@@ -337,7 +339,7 @@ name:add_pizza_to_order AND run_type:tool
 
 ![](img/26-Oct-28-10-00-13.png)
 
-參考 [匯入 traces-1.json 至 LangSmith 文件](lang-smith/upload_traces_1_guide.md)，使用 `lca-langsmith-essentials` 提供的程式碼，將 traces-1.json 匯入 LangSmith。
+參考 [匯入 traces-1.json 至 LangSmith 文件](upload_traces_1_guide.md)，使用 `lca-langsmith-essentials` 提供的程式碼，將 traces-1.json 匯入 LangSmith。
 
 
 ---
@@ -362,7 +364,7 @@ metric_score = evaluator(run, example)
 | 品質特性 | 資訊不足時會先澄清 |
 | 評估指標 | `clarification` |
 | 測試輸入 | 使用者說：「我要一個披薩。」但未指定尺寸 |
-| 判斷規則 | 檢查 Agent 是否詢問尺寸，以及是否在取得尺寸前呼叫建立訂單的 Tool |
+| 判斷方式 | 檢查 Agent 是否詢問尺寸，以及是否在取得尺寸前呼叫建立訂單的 Tool |
 | 通過條件 | 有詢問尺寸，且尚未呼叫建立訂單的 Tool |
 | 失敗條件 | 沒有詢問尺寸，或自行決定尺寸並建立訂單 |
 | Feedback | `clarification = 1` 表示通過；`0` 表示失敗 |
@@ -381,7 +383,7 @@ metric_score = evaluator(run, example)
 缺貨配料的判斷則適合使用「程式碼評分器」，因為它可以直接檢查訂單資料與庫存數量。
 
 
-## Code Evaluator 的設計 
+## 6. Code Evaluator 的設計 
 
 我們將介紹使用 SDK 方式實作 off-line Code Evaluator. 
 
@@ -446,7 +448,7 @@ Evaluator 的輸出可有以下型式:
 - `list[dict]`：使用單一函式回傳多個指標。
 
 
-​例如: 「是否澄清」評分器的回傳值回傳類別 Pass/Fail
+例如: 「是否澄清」評分器的回傳值回傳類別 Pass/Fail
 
 若用自訂方式回傳字典:
 ```python
@@ -477,7 +479,7 @@ def clarification_eval(
 
 ---
 
-## 6. Code Evaluator 案例：檢查缺貨配料
+## 7. Code Evaluator 案例：檢查缺貨配料
 
 ### 檢查邏輯
 
@@ -535,7 +537,7 @@ ToolMessage.content → order.pizzas[*].toppings[*]
 }
 ```
 
-### 6.2 Evaluator 程式
+### Evaluator 程式
 
 以下 evaluator 的程式邏輯如下:
 
@@ -625,7 +627,7 @@ def ingredient_stock_evaluator(run: Run, example:Example=None):
 
 這個 evaluator 雖接收 `example`，卻沒有讀取 reference output，因此屬於 reference-free evaluator。
 
-### 6.3 資料流
+### 資料流
 
 `ingredient_stock_evaluator` 的資料流如下：
 
@@ -646,7 +648,7 @@ run.outputs
 ```
 
 
-## 7. Step 4：執行 Experiment (實驗)
+## 8. Step 4：執行 Experiment (實驗)
 
 Experiment 會讓 evaluation target 對 Dataset 中的每一筆 input 重新執行，將新 outputs 與必要的 reference outputs 交給 Evaluators，再保存每筆 Trace、feedback 與整體結果。
 
@@ -691,9 +693,7 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 
 ---
 
-## LLM-as-a-judge 的設計與使用
-
-
+## 9. LLM-as-a-judge 的設計與使用
 
 ### 設計 LLM-as-a-judge 的三項原則
 
@@ -713,7 +713,7 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 
 ---
 
-## 9. 課堂檢核
+## 10. 課堂檢核
 
 1. 為什麼一個成功的 Trace 不能證明 Agent 的缺貨規則已經穩定？
 2. 從錯誤 production Trace 建立 Example 時，為什麼不能直接把歷史 output 當成 gold standard？
@@ -724,7 +724,7 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 
 ---
 
-## 10. 本章重點
+## 11. 本章重點
 
 - Offline evaluation 使用事先整理的 Dataset，適合在部署前比較版本、驗證修正與發現 regression。
 - Measurement 先定義品質；Dataset 固定案例；Evaluator 定義評分；Experiment 保存目前版本重新執行後的結果。

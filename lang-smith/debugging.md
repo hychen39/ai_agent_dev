@@ -14,11 +14,11 @@
 
 ## 1. Tracing 快速回顧
 
-本節只回顧後續除錯會用到的 Tracing 基礎；完整的介面操作、Run tree 閱讀方法、鳳梨缺貨案例與修正後驗證，請參閱[〈使用 LangSmith Tracing 觀察 Agent 執行流程〉](tracing.md)。
+本節只回顧後續除錯會用到的 Tracing 基礎；完整的介面操作、Run tree 閱讀方法、鳳梨(pineapple)缺貨案例與修正後驗證，請參閱[〈使用 LangSmith Tracing 觀察 Agent 執行流程〉](tracing.md)。
 
 - Thread, Turn, Trace 與 Run 的關係：
   - **Thread** 則串連多個 Turns
-  - **Turn** 是一輪對話。一輪對話對會有一個 Trace Trace. 
+  - **Turn** 是一輪對話, 一輪對話對會有一個 Trace 
   - **Trace** 是一輪對話(Turn)下的完整 Run tree
   - **Run** 是一次 Model、Tool 或受追蹤函數的工作紀錄
 - Agent 的最終回答只呈現「它說了什麼」。
@@ -37,7 +37,7 @@ Trace 是已發生執行的唯讀紀錄。它能協助查看實際資料流，�
 
 ## 2. 追蹤設定與追蹤自訂 Python 函數
 
-### LangChain / LangGraph 的基本設定
+### LangChain / LangGraph 的LangSmith 追蹤基本設定
 
 在 `.env` 設定：
 
@@ -111,51 +111,7 @@ LangSmith Studio 提供的互動除錯功能:
 - **Forking**：從 checkpoint 建立新分支，測試 What-if 假設。
 - **Interrupt**：在 node 執行前或後暫停，檢查下一步是否安全。
 
-使用互動除錯前，需要啟動 Agent Server，以執行你的 graph。
-
-### 啟動 Agent Server 進入 LangSmith Studio 
-
-
-依[〈使用 LangSmith Tracing 觀察 Agent 執行流程〉](tracing.md)的步驟啟動範例 Agent.
-
-```
-cd langsmith-essentials/langgraph-agent
-uv run langgraph dev
-```
-
-LangGraph API server 會讀取所在目錄的 `langgraph.json`，找出需要載入的 graph：
-
-```json
-{
-  "dependencies": ["."],
-  "graphs": {
-    "pizza_agent": "./agent.py:pizza_agent"
-  },
-  "env": "../.env",
-  "http": {
-    "app": "./ui/app.py:app"
-  }
-}
-```
-
-上述設定中:
-- `graphs`：將 Studio 中的 graph 名稱指向 Python 模組內的 Agent 物件。
-- `dependencies`：指出需安裝或載入的專案相依項目。
-- `env`：指定環境變數檔案。
-- `http.app`：在相同 server 上掛載顧客使用的 Chat UI。
-
-之後，Browser 會自動開啟 Studio:
-
-
-![](img/26-Oct-26-16-05-17.png)
-
-
-Studio 顯示 `__start__ → model ↔ tools → __end__`。
-
-九個 Tools 並不是九個 graph nodes，而是由單一 `tools` node 依 Model 產生的 Tool Call 選擇並執行。
-
-每次 graph 從一個 node 前進到下一個 node，會保存一份 **checkpoint**。checkpoint 是當時 Agent state 的快照，也是 Fork 與恢復執行的基礎。
-
+使用互動除錯前，需要啟動 Agent Server，以執行你的 graph(參考 附件 1)。
 
 接著說明 Forking 與 Interrupt 用途與操作。
 
@@ -194,7 +150,7 @@ The name for the order is Paul. Confirm the order.
 
 ![](img/26-Sep-04-11-16-32.png)
 
-3. 將錯誤的 Tool 結果替換成正確的結果(`status: "rejected", reason: "out_of_stock"`)。
+3. 將錯誤的 Tool 結果替換成正確的結果(`status: "rejected", reason: "out_of_stock"`)(下方有完整的程式碼)。
 4. 按下 **Fork**，讓 graph 從該 checkpoint 繼續執行。
    - 注意，Agent 會從 被修改的 Tool 的方產生一個 Fork , 供我們切換不同分支。
 5. 比較原始分支和 Fork 分支中 Model 的下一個回答。
@@ -285,6 +241,19 @@ Model 讀取 ToolMessage / Tool 結果
 
 ![](img/26-Oct-26-17-53-20.png)
 
+以下的示範會在工具執行前(interrupt before)及執行後(interrupt after)執行中斷。
+
+開啟新的對話緒(thread), 再次輸入以下的內容:
+
+```
+I want a large thin crust pineapple pizza for pickup.
+The name for the order is Paul. Confirm the order.
+```
+
+執行後，Graph 會在 Tool Node 前中斷。
+
+
+
 ### 中斷後的操作
 
 產生斷後，你可以
@@ -350,6 +319,49 @@ Agent 中斷在進入 Tool Node 之前。
 - Fork 從 checkpoint 建立新分支，適合用單一變因測試根因假設。
 - Studio Interrupt 在 node 前或後暫停，適合逐步除錯及攔截具有真實副作用的 Tool。
 - Fork 解釋一條執行路徑的機制；Evaluation 才能衡量錯誤頻率與修正的穩定性。
+
+
+## 附件 1: 啟動 Agent Server 進入 LangSmith Studio 
+
+依[〈使用 LangSmith Tracing 觀察 Agent 執行流程〉](tracing.md)的步驟啟動範例 Agent.
+
+```
+cd langsmith-essentials/langgraph-agent
+uv run langgraph dev
+```
+
+LangGraph API server 會讀取所在目錄的 `langgraph.json`，找出需要載入的 graph：
+
+```json
+{
+  "dependencies": ["."],
+  "graphs": {
+    "pizza_agent": "./agent.py:pizza_agent"
+  },
+  "env": "../.env",
+  "http": {
+    "app": "./ui/app.py:app"
+  }
+}
+```
+
+上述設定中:
+- `graphs`：將 Studio 中的 graph 名稱指向 Python 模組內的 Agent 物件。
+- `dependencies`：指出需安裝或載入的專案相依項目。
+- `env`：指定環境變數檔案。
+- `http.app`：在相同 server 上掛載顧客使用的 Chat UI。
+
+之後，Browser 會自動開啟 Studio:
+
+
+![](img/26-Oct-26-16-05-17.png)
+
+
+Studio 顯示 `__start__ → model ↔ tools → __end__`。
+
+九個 Tools 並不是九個 graph nodes，而是由單一 `tools` node 依 Model 產生的 Tool Call 選擇並執行。
+
+每次 graph 從一個 node 前進到下一個 node，會保存一份 **checkpoint**。checkpoint 是當時 Agent state 的快照，也是 Fork 與恢復執行的基礎。
 
 
 
