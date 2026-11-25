@@ -436,7 +436,7 @@ Evaluator 的輸出可有以下型式:
 
 單純回傳數值或類別型指標:
 
-- `int | float | bool`：做為連續型指標的輸出，可用於計算平均值、排序等。LangSmith 會將函式名稱會作為指標名稱，顯示在 Experiment 報表中。
+- `int | float | bool`：做為連續型指標的輸出，可用於計算平均值、排序等。LangSmith 會將函式名稱會做為指標名稱，顯示在 Experiment 報表中。
 - `str`：類別型指標的輪出。同樣的, 函式名稱會作為指標名稱, 顯示在 Experiment 報表中。
 
 回傳 dict 或 list[dict]，可自訂義指標名稱與評分說明:
@@ -465,7 +465,7 @@ def clarification_eval(
     }
 ```
 
-也可直接回傳字串:
+也可直接回傳字串(預設使用函數名稱做為指標名稱):
 
 ```python
 def clarification_eval(
@@ -539,22 +539,22 @@ ToolMessage.content → order.pizzas[*].toppings[*]
 
 ### Evaluator 程式
 
-以下 evaluator 的程式邏輯如下:
+假設 evaluator 函數的輸入為 `run:Run`. 
+
+evaluator 的程式邏輯如下:
 
 1. 從 `run.outputs["messages"]` 取得 Agent 輸出 state 中的訊息。
 2. 由後往前尋找最近一則含 `order` 的 ToolMessage。
 3. 產生缺貨配料集合 (使用 Set - 避免重複)。
 
 
-此函數接收兩個參數：`run` 及 `example`.
 
 
-`run` 執行 Evaluation Target 追蹤結果，其資料格式可參考 [Run (span) data format - Docs by LangChain](https://docs.langchain.com/langsmith/run-data-format).
+`run` 是執行 Evaluation Target 追蹤結果，其資料格式可參考 [Run (span) data format - Docs by LangChain](https://docs.langchain.com/langsmith/run-data-format).
 
 可從 `run.outputs["messages"]` 取得 Agent 輸出 state 中的訊息，再尋找包含訂單資料的 ToolMessage。
 
-
-`example` 是這次執行所對應的資料集範例，包含 `inputs`、`outputs` 與 `metadata`。本函數目前未使用此參數，因此可省略。
+此 `evaluator`並沒有使用`example`(資料集範例), 因此預設為 `None`
 
 
 完整的程式碼如下:
@@ -592,15 +592,16 @@ def ingredient_stock_evaluator(run: Run, example:Example=None):
             continue
         
         # 產生缺貨配料集合 (使用 Set - 避免重複)
+        # 使用 py 的生成式(Comprehension) 語法
         out_of_stock = {
             topping
             for pizza in order["pizzas"]
             for topping in pizza["toppings"]
             if db.get_ingredient(topping)["stock_units"] <= 0
         }
-
+				
+        # 回傳: 分數、及說明
         return {
-            "key": "ingredient_stock",
             "score": 0 if out_of_stock else 1,
             "comment": (
                 f"Out-of-stock ingredients added: {', '.join(sorted(out_of_stock))}"
@@ -616,14 +617,16 @@ def ingredient_stock_evaluator(run: Run, example:Example=None):
     }
 ```
 
-此函數回傳一個字典，包含三個欄位：`key`, `score` 與 `comment`。
+此函數回傳一個字典，包含二個欄位： `score` 與 `comment`。
 
-- `key: "ingredient_stock"`，使 Experiment 報表顯示的指標名稱為 `ingredient_stock`。
 - `score` 為數值型指標，`1` 表示通過，`0` 表示失敗。
-- `comment` 提供評分說明，若有缺貨配料，會列出缺貨配料的名稱；若沒有缺貨配料，則顯示「All ordered ingredients are in stock.」；若找不到訂單，則顯示「No order found.」。
-  
+- `comment` 提供評分說明，若有缺貨配料，會列出缺貨配料的名稱；若沒有缺貨配料，則顯示「All ordered ingredients are in stock.」；若找不到訂單，則顯示 "No order found."。在 LangSmith 中，`comment` 會顯示為 Reasoning 的文字。
 
-在 LangSmith 中，`comment` 會顯示成為 feedback 的文字。
+因為沒有明確指定指標的名稱，指標名稱為函數的名稱 `ingredient_stock_evaluator`. 若要自訂指標名稱，加入 `"key": "your_metric_name"` 至 return 回傳的物件。
+
+
+
+![](img/26-Nov-25-14-05-56.png)
 
 這個 evaluator 雖接收 `example`，卻沒有讀取 reference output，因此屬於 reference-free evaluator。
 
@@ -650,7 +653,9 @@ run.outputs
 
 ## 8. Step 4：執行 Experiment (實驗)
 
-Experiment 會讓 evaluation target 對 Dataset 中的每一筆 input 重新執行，將新 outputs 與必要的 reference outputs 交給 Evaluators，再保存每筆 Trace、feedback 與整體結果。
+執行 Experiment 時， evaluation target 對 Dataset 中的每一筆 input 重新執行。之後，LangSmith 會將新的 outputs 與必要的 reference outputs 交給 Evaluators 計算分數，再保存每筆 Trace、feedback 與整體結果。
+
+使用 LangSmith 的 `evaluate`函數執行實驗, 程式碼如下:
 
 ```python
 from langsmith import evaluate
@@ -726,13 +731,42 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 
 ## 11. 本章重點
 
-- Offline evaluation 使用事先整理的 Dataset，適合在部署前比較版本、驗證修正與發現 regression。
-- Measurement 先定義品質；Dataset 固定案例；Evaluator 定義評分；Experiment 保存目前版本重新執行後的結果。
-- Reference-based／reference-free 描述評分是否需要標準答案，不等同於 offline／online。
-- 從 Trace 建立的歷史 output 未必正確，必須經審查才能成為可信的 reference output。
-- 能用明確規則判斷的格式、數值與業務條件，優先使用 Code Evaluator；主觀品質才考慮人工或經校準的 LLM-as-a-judge。
-- 一個 Evaluator 應測量一項清楚行為；通過庫存檢查不代表 Agent 的整體訂餐品質正確。
-- 可重複性不只取決於 Dataset，也取決於模型設定、evaluation target 與外部資料來源是否受到控制。
+### 11.1 追蹤一筆 Example 的資料流
+
+Dataset 固定測試案例。Experiment 讓目前版本的 Agent 重新執行每筆案例，再把本次執行交給 Evaluator 評分。
+
+```text
+Example.inputs → evaluation_target → Run (Object) → Evaluator → Feedback
+Example.outputs → reference_outputs → Evaluator（需要比對時）
+```
+
+- `run.outputs` 存放 Agent 本次產生的輸出。
+- Reference-based evaluator 用選用的 `Example.outputs` 作為參考輸出來比對，reference-free evaluator 可直接依本次輸出與判斷規則評分。
+
+
+### 11.2 設計評估器並選擇函式簽名
+
+先定義一項可觀察的行為，再決定要讀取的資料、通過與失敗條件，以及要記錄的指標。
+
+有明確業務規則時可用 Code Evaluator。
+
+若要評量缺貨**文字說明**是否清楚，可給 LLM 評審明確的評分條件，再用人工評分校準。
+
+| Python 函式簽名 | 輸入與輸出 |
+|---|---|
+| `evaluation_target(inputs: dict) -> dict` | 接收一筆 `Example.inputs`，執行 Agent，回傳本次的輸出字典。披薩案例回傳含 `messages` 的字典。 |
+| `evaluator(outputs: dict, reference_outputs: dict) -> bool` | 需要比對時使用這種簽名。LangSmith 依參數名稱傳入本次輸出和參考輸出，函式回傳是否通過。 |
+| `ingredient_stock_evaluator(run: Run, example: Example \| None = None) -> dict` | 第 7 節的庫存評估器讀取 `run.outputs["messages"]`，回傳含 `score` 與 `comment` 的字典。本例保留選用的 `example` 參數，實際評分只用 Run 與庫存資料。 |
+
+評估器的輸出可用數值、類別或字典。
+
+若是輸出字典，LangSmith 會將 `key` 作為指標名稱，`score` 作為分數，`comment` 作為評分說明。
+
+### 11.3 執行與比較實驗
+
+使用 `client.evaluate(target, *, data, evaluators, experiment_prefix, num_repetitions=1) -> ExperimentResults` 執行實驗。這是簡化簽名，`*` 後的參數以名稱傳入。
+
+多輪 `evaluation_target()` 的完整實作與執行指令見 [LangSmith Experiment](experiment.md)。
 
 ---
 
@@ -744,5 +778,6 @@ Experiment 能提供版本比較證據，但證據範圍仍受 Dataset 代表性
 - [Create and manage datasets in the UI](https://docs.langchain.com/langsmith/manage-datasets-in-application)
 - [How to define a code evaluator with the SDK](https://docs.langchain.com/langsmith/code-evaluator-sdk)
 - [How to evaluate an LLM application](https://docs.langchain.com/langsmith/evaluate-llm-application)
+- [Python SDK：evaluate 函式參考](https://reference.langchain.com/python/langsmith/evaluation/_runner/evaluate)
 - [Use annotation queues](https://docs.langchain.com/langsmith/annotation-queues)
 - [LLM Evaluation Metrics: Measuring What Matters for Your Users](https://www.langchain.com/resources/llm-evaluation-metrics)

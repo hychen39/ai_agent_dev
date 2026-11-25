@@ -89,7 +89,7 @@ Done! Uploaded 13 traces across 10 threads to 'langslice-traces-1-s1234567'.
 
 ### 步驟 4：搜尋含指定工具的 Trace
 
-1. 在 tracing project 切換到 **Traces** 檢視。
+1. 在 tracing project 切換到 **Thread** 檢視。
 2. 將搜尋列左側的比對範圍設為 **`in any run`**。
 3. 在搜尋列輸入：
 

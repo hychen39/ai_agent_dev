@@ -2,6 +2,14 @@
 # LLM-as-a-judge Evaluator
 
 
+## 簡介
+
+本章包含三個部分：
+
+1. 如何使用 LangSmith SDK 上傳 Dataset Examples 至 LangSmith
+2. 如何使用 openevals framework 建立 LLM-as-a-judge Evaluator
+3. 如何將 LLM-as-a-judge Evaluator 包裝成 LangSmith Evaluator，並與 Evaluation Target 函數結合，執行實驗。
+
 
 ##  使用 SDK 上傳 Dataset Examples 至 LangSmith
 
@@ -164,8 +172,7 @@ def upload_dataset():
     client = Client()
 
     dataset = client.create_dataset(dataset_name,
-                                    description="測試 Pizza follow up 功能 ",
-                                    metadata={"agent_name": "langslice-pizza-agent"})
+                                    description="測試 Pizza follow up 功能 ")
     # Create examples
     response = client.create_examples(dataset_id=dataset.id,
                            examples=examples)
@@ -196,7 +203,7 @@ uv add openevals
 
 基本使用方式:
 - 可直接使用 openevals.prompts 中的 prompt
-- 使用 "provider:model" 的 model name，例如 "openai:gpt-5.6-sol" 指定 model.
+- 使用 "provider:model" 的 model name，例如 "openai:gpt-5.6-sol" 指定 model. Google LLM model example: `google_genai:gemini-3.5-flash-lite`
 
 ```py
 from openevals.llm import create_llm_as_judge
@@ -563,7 +570,25 @@ eval_result = client.evaluate(
     data=dataset_id,  # or dataset_name, or list of Examples
     evaluators=[your_evaluator1, your_evaluator2, ...],
     upload_results=True,  # Set to False if you don't want to upload results to LangSmith
+    metadata={""agent_name": "your_agent_name"} # 實驗所屬的 agent name
 )
+```
+
+針對 Pizza Agent 的範例，程式碼如下：
+
+```py
+from langsmith import Client
+client = Client()
+
+# Run the evaluation
+
+results = client.evaluate(
+        evaluation_target,
+        data=dataset_name,  # dataset_name 是先前上傳的 dataset 名稱
+        evaluators=[followup_evaluator],
+        experiment_prefix="followup-eval",
+        metadata={"agent_name":"langslide-pizza-agent"}
+    )
 ```
 
 執行後回傳的 `eval_result` 的 shape 是 list of dict, 結構如下:

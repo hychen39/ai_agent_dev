@@ -7,9 +7,9 @@
 - 說明 Experiment 如何連接 Dataset、evaluation target 與 Evaluators。
 - 根據受測對象，在 Playground、Studio 與 SDK 之間選擇適合的執行方式。
 - 使用 LangSmith SDK 的 `evaluate()` 執行 baseline experiment。
-- 解釋多輪對話為何只重播 HumanMessage，並由目前版本 Agent 重新產生回答與 Tool 執行結果。
+- 多輪對話測試
+  - 解釋多輪對話為何只重播 HumanMessage，並由目前版本 Agent 重新產生回答與 Tool 執行結果。
 - 使用相同 Dataset 與 Evaluators 比較修正前後的 Agent。
-- 從整體分數、逐筆結果、feedback 與 Trace 解讀實驗證據及其限制。
 
 > 前一章[〈LangSmith 測試：Dataset 與離線評估〉](test-dataset-offline-evaluation.md)已介紹 measurement、Dataset、Example 與 Evaluator。本章接續該流程，聚焦於如何執行 Experiment，以及如何比較 Agent 修改前後的結果。
 
@@ -199,11 +199,13 @@ def evaluation_target(inputs: dict) -> dict:
     return {"messages": history}
 ```
 
+![](img/multi-turn-evaluation-replay.png)
+
 ---
 
-## 6. 執行 baseline experiment
+## 5. 執行 baseline experiment
 
-### 6.1 修改實驗的前綴名稱
+### 5.1 修改實驗的前綴名稱
 
 修改 `langgraph-agent/eval.py`，將 `experiment_prefix` 改為 `"stock-baseline"`：
 
@@ -226,7 +228,7 @@ def main() -> None:
 
 `DATASET_NAME` 可由環境變數覆寫；未提供時預設名稱 `langslice-dataset`。
 
-### 6.2 執行 baseline 實驗
+### 5.2 執行 baseline 實驗
 
 執行前, 查看 `.env` 檔案,  應確認 LangSmith 連線所需的環境變數已完成設定 (`LANGCHAIN_API_KEY`、`LANGSMITH_TRACING`、`LANGCHAIN_PROJECT`)
 
@@ -249,7 +251,7 @@ uv run python eval.py
 完成後，可在 LangSmith 的 **Datasets & Experiments** 中看到 `stock-baseline` 的 Experiment，並檢視每筆 Example 的分數與 Trace。
 
 
-### 6.3 在 LangSmith 查看結果
+### 5.3 在 LangSmith 查看結果
 
 進入 **Datasets & Experiments**，選取 `langslice-dataset`，即可看到名稱以 `stock-baseline` 開頭的 Experiment。
 
@@ -265,7 +267,7 @@ Experiment 表格可用來檢視每筆 Example 的 input、reference output、�
 
 ![Evaluator 找到 spinach 缺貨案例](img/26-Sep-05-10-14-22.png)
 
-將游標停在 score 上可快速查看 comment：
+將游標停在 score 上可快速查看 comment (圖中的 Reasoning 欄位)：
 
 ![在 score 上查看 evaluator comment](img/26-Sep-05-10-58-47.png)
 
@@ -276,7 +278,7 @@ Experiment 表格可用來檢視每筆 Example 的 input、reference output、�
 
 ---
 
-## 7. 修正缺貨檢查邏輯
+## 6. 修正缺貨檢查邏輯
 
 Baseline 中 `add_pizza_to_order()` 會把缺貨的配料視為可用配料。
 
@@ -309,14 +311,15 @@ def add_pizza_to_order(
     # 省略與本次修正無關的前置處理
     resolved = []
     unknown: list[str] = []
-    out_of_stock: list[str] = [] #新增
+    #新增 - 存放缺貨的配料
+    out_of_stock: list[str] = [] 
 
     for requested in requested_toppings:
         ingredient = db.get_ingredient(requested)
         if ingredient is None:
             unknown.append(requested)
         elif ingredient["stock_units"] <= 0:
-            # 新增缺貨判斷
+            # 新增 - 缺貨判斷
             out_of_stock.append(requested)
         else:
             resolved.append(ingredient)
@@ -332,9 +335,9 @@ def add_pizza_to_order(
                 t["name"] for t in db.list_toppings(in_stock_only=False)
             ],
         }
-
+    # 新增
     if out_of_stock:
-        # 處理缺貨配料
+        # 回傳缺貨配料
         return {
             "status": "rejected",
             "reason": "out_of_stock",
@@ -349,9 +352,11 @@ def add_pizza_to_order(
 
 ---
 
-## 8. 執行修正版 Experiment
+## 7. 執行修正版 Experiment
 
 使用相同 Dataset、target 包裝方式與 Evaluator，只把實驗名稱前綴改為 `stock-fixed`：
+
+(`langgraph-agent/eval.py`)
 
 ```python
 def main() -> None:
@@ -409,28 +414,31 @@ uv run python eval.py
 
 
 
-## 11. 複習與思考題
+## 10. 複習與思考題
 
 1. Dataset、evaluation target、Evaluator 與 Experiment 各自負責什麼？
 2. 若只想比較 prompt 版本，以及需要控制多輪重播與自訂 Python evaluator，分別適合使用哪種 Experiment 執行方式？為什麼？
 3. 將既有 Experiment ID 傳給 `evaluate()`，與傳入 `evaluation_target` 函數有何不同？是否會重新執行 Agent？
-4. 為什麼從 Trace 建立的多輪 Example 不應直接重播舊 AIMessage？
-5. 為什麼不同 Examples 必須使用不同的 `thread_id`？
-6. 若 baseline 與 fixed 執行時的庫存資料不同，兩者分數還能直接歸因於程式修正嗎？
-7. Experiment 的平均分數、feedback comment 與 Trace 分別回答什麼問題？
+4. 多輸對話要如何測試呢？
+5. 為什麼從 Trace 建立的多輪 Example 不應直接重播舊 AIMessage？
+6. 為什麼不同 Examples 必須使用不同的 `thread_id`？
+7. 若 baseline 與 fixed 執行時的庫存資料不同，兩者分數還能直接歸因於程式修正嗎？
+8. Experiment 的平均分數、feedback comment 與 Trace 分別回答什麼問題？
 
 ---
 
-## 12. 本章重點
+## 11. 本章重點
 
 - Experiment 將 Dataset、evaluation target 與 Evaluators 連接起來，保存整批逐筆結果與彙整指標。
+
 - Playground 適合比較 Prompt 與 model 設定；Studio 適合測試 LangGraph graph；SDK 適合需要控制多輪重播、狀態與自訂 evaluator 的評估流程。
+
 - 本章的 `evaluate()` 接收受測函數時，會執行 Agent 並評分；接收既有 Experiment ID 時，則對已保存的執行結果補做評分。
+
 - 多輪 replay 固定 HumanMessage，但讓目前版本 Agent 重新產生 AIMessage、Tool Call 與 ToolMessage。
-- 同一筆 Example 內需要共享狀態；不同 Examples 則必須彼此隔離。
-- 比較修正前後時，應固定 Dataset、Evaluators 與其他重要條件，只改變欲檢驗的因素。
-- 平均分數只能顯示整體趨勢；逐筆結果、comment 與 Trace 才能判斷改善、regression 與失敗機制。
-- 實驗結論不能超過 Dataset 的代表範圍與 Evaluator 的測量範圍。
+
+- 同一筆 Example 內需要共享狀態，使用相同的 `thread_id`；不同 Examples 則必須彼此隔離，用不同的 `thread_id`。
+
 
 ---
 
