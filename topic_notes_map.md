@@ -91,24 +91,27 @@ Lesson 17: [LLM-as-a-judge Evaluator](./lang-smith/llm_as_judge_evaluator.md)
 
 ### Module 1. Introduction to LangGraph
 
-- [Motivation: why the LangGraph](2_langgraph/intro_langgraph/graph_motivation.md)
-- [State, Node, Edge: Creating a simple graph](2_langgraph/intro_langgraph/simple_graph.md)
+- Lesson 1: [Motivation: why the LangGraph](2_langgraph/intro_langgraph/graph_motivation.md)
+- Lesson 2: [State, Node, Edge: Creating a simple graph](2_langgraph/intro_langgraph/simple_graph.md)
   - [Guided Lab: 客服訊息分流 ](https://github.com/hychen39/ai_agent_course_code/tree/main/labs/intro_langgraph/simple_graph_guided_lab_student.ipynb)
-- [Message State and Tool Node](2_langgraph/intro_langgraph/message_state_tool_node.md)
-- [Agent with memory](2_langgraph/intro_langgraph/message_state_tool_node.md)  
+- Lesson 3: [Message State and Tool Node](2_langgraph/intro_langgraph/message_state_tool_node.md)
+- Lesson 4: [Agent with memory](2_langgraph/intro_langgraph/agent_with_memory.md)  
 
 
 ###  Module 2. State and Memory Management
 
 - State schema & reducer  
-  - [State schema design](2_langgraph/state_memory_mgt/state_schema.md)
-  - [Reducer: state update function](2_langgraph/state_memory_mgt/reducer.md)   
-- [Multiple schemas](2_langgraph/state_memory_mgt/multiple-schemas.md)  
+  - Lesson 5: [State schema design](2_langgraph/state_memory_mgt/state_schema.md)
+    - [Demo notebook](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-state-schema/state_schema.ipynb)
+  - Lesson 6 [Reducer: state update function](2_langgraph/state_memory_mgt/reducer.md)   
+    - [Demo notebook](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-state-schema/reducer.ipynb)
+- Lesson 7: [Multiple schemas](2_langgraph/state_memory_mgt/multiple-schemas.md)  
+  - [Demo notebook](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-state-schema/private_overall_schemas.ipynb)
 - Message trimming / filtering / summarizing (視進度選擇性授課)
 
 ### Module 3. Human in the Loop
 
-- [LangGraph 人工介入: 靜態與動態中斷點](2_langgraph/human-in-the-loop/static-and-dynamic-breakpoints.md)
+- Lesson 8: [LangGraph 人工介入: 靜態與動態中斷點](2_langgraph/human-in-the-loop/static-and-dynamic-breakpoints.md)
 - Streaming (視進度選擇性授課)
 
  

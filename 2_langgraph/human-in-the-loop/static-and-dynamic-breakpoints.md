@@ -10,16 +10,20 @@
 4. 使用 `interrupt(payload)` 與 `Command(resume=answer)` 完成人工審核。
 5. 說明動態中斷恢復時的節點重跑行為，並實作依金額決定是否需要人工核准的流程。
 
-## 前提條件
+(comment: 學習目標內容太細節了，應以主要概念提示即可，細節留在章節內容中。)
 
-人工介入讓 Graph 暫停執行，將控制權交還給呼叫它的外部 Python 程式。外部程式負責顯示待審資料、取得使用者回答，再呼叫 Graph 接續流程。
+## 簡介
 
-暫停後要能接續執行，需要以下條件：[1][2]
+人工介入讓 Graph 中斷(interrupt)執行，將控制權交還給呼叫它的外部 Python 程式。
+
+外部程式負責顯示待審資料、取得使用者回答，再呼叫 Graph 接續(resume)流程。
+
+暫停後要能接續執行，需要以下條件：`[1][2]`
 
 1. **Checkpointer**：保存 State 與執行進度的 checkpoint（檢查點），供後續恢復使用。
 2. **`thread_id`**：在呼叫設定中識別同一段執行歷程；初次執行與恢復時使用相同的值。
 
-Checkpointer 的資料可放在記憶體或者持久化儲存(例如檔案系統、資料庫)。[2][4]
+Checkpointer 的資料可放在記憶體或者持久化儲存(例如檔案系統、資料庫)。`[2][4]`
 
 
 ## 一、靜態與動態中斷點
@@ -28,7 +32,8 @@ LangGraph 目前提供兩種暫停機制：
 
 - 靜態中斷點 (Static breakpoints): 在節點執行前或後暫停，允許開發者檢查 State 與待執行節點，並決定是否繼續執行。
   - 適用於除錯、逐步觀察。
-- 動態中斷點 (Dynamic interrupts): 可在節點中依條件中斷執行，之後取得使用者的回覆資料，並將回覆資料回傳給節點，再繼續執行。
+
+- 動態中斷點 (Dynamic interrupts): 可**在節點中依條件中斷執行**，之後取得使用者的回覆資料，並將回覆資料回傳給節點，再繼續執行。
   - 適用於人類審核與追問。
 
 兩者特性比較：
@@ -54,29 +59,48 @@ LangGraph 目前提供兩種暫停機制：
 
 ## 二、靜態斷點：工作原理與實作
 
-靜態斷點可在節點執行前或完成後暫停，並將控制權交回外部程式。
+靜態斷點可在**節點執行前或完成後**暫停，並將控制權交回外部程式。
 
-它適合逐步除錯與觀察 State；正式的人類審核流程建議使用動態中斷（`interrupt()`）。[1]
+它適合逐步除錯與觀察 State；人工介入流程建議使用動態中斷（`interrupt()`）。`[1]`
 
 ### 1. 工作原理：在節點邊界保存進度並接續
 
-指定中斷點時，可在 `compile()` 或 `invoke()` 傳入以下參數：
+#### 指定中斷點
 
-- `interrupt_before`：指定要在執行前暫停的節點名稱清單。
-- `interrupt_after`：指定要在執行後暫停的節點名稱清單。
+可在編譯 graph 或者 執行 graph 時指定中斷點。
 
-到達斷點時，Graph 暫停，透過 Checkpointer 保存狀態與執行進度，再將控制權交回外部程式。[1][2]
+編譯 graph 指定固定中斷點。
 
-外部程式可執行以下操作：
+使用 [`stateGraph.compile(interrupt_before, interrupt_after)`](https://reference.langchain.com/python/langgraph/graph/state/StateGraph/compile)
 
-- [`graph.get_state(config)`](https://docs.langchain.com/oss/python/langgraph/checkpointers#get-state)：取得狀態快照；`.values` 是 State 資料，`.next` 是下一批待執行節點名稱的 tuple。
+- `interrupt_before: All | list[str] | None = None`：指定要在執行前暫停的節點名稱清單。
+- `interrupt_after: All | list[str] | None = None`：指定要在執行後暫停的節點名稱清單。
 
-- [`graph.update_state(config, values, as_node=...)`](https://docs.langchain.com/oss/python/langgraph/checkpointers#update-state)：寫入狀態更新並建立新 checkpoint。`as_node` 指定將這次更新視為由哪個節點產生，影響後續路由。[2][5]
+若想要在執行時指定中斷點，使用
 
-外部程式再次呼叫 `invoke(None, config)`，並沿用同一個 `thread_id`，即可從 checkpoint 記錄的待執行節點接續流程。`None` 表示此次不提交新的 State 輸入。[1]
+[`graph.invoke(interrupt_before, interrupt_after)`](https://reference.langchain.com/python/langgraph/pregel/main/Pregel/invoke) 
 
-- `interrupt_before`：指定節點尚未執行，恢復後執行該節點。
-- `interrupt_after`：指定節點已完成，恢復後執行後續節點。
+- `interrupt_before: All | Sequence[str] | None = None`: 指定要在執行前暫停的節點名稱清單。
+- `interrupt_after: All | Sequence[str] | None = None`: 指定要在執行前或後暫停的節點名稱清單。 
+
+到達斷點時，Graph 暫停，透過 Checkpointer 保存狀態與執行進度，再將控制權交回外部程式。`[1][2]`
+
+#### 外部程式取得目前狀態與待執行節點
+
+Graph 暫停後，外部程式可使用 `graph.get_state(config)` 取得目前 State 與待執行節點。
+若要修改 State，則使用 `graph.update_state(config, values, as_node=...)` 寫入更新並建立新的 checkpoint。
+
+[`graph.get_state(config)`](https://docs.langchain.com/oss/python/langgraph/checkpointers#get-state) 可取得狀態快照 `StateSnapshot` 物件。
+
+`StateSnapshot` 物件的兩個屬性可分別別告知目前 Graph 的狀態與下一個待執行節點：
+  - `stateSnapshot.values` 是 State 資料
+  - `stateSnapshot.next` 是下一批待執行節點名稱的 tuple。
+
+若要修改 State，則使用 [`graph.update_state(config, values, as_node=...)`](https://docs.langchain.com/oss/python/langgraph/checkpointers#update-state)。它會寫入狀態更新並建立新 checkpoint。
+  - 參數`as_node` 指定將這次更新視為由哪個節點產生，影響後續路由。`[2][5]`
+
+更新完後，外部程式再次呼叫 `invoke(None, config)`，並沿用同一個 `thread_id`，即可從 checkpoint 記錄的待執行節點接續流程。`None` 表示此次不提交新的 State 輸入。[1]
+
 
 以「生成 → 審核 → 發布」為例，若設定在**審核節點**之前暫停，資料流如下：
 
@@ -98,13 +122,144 @@ invoke(None, 同一 thread_id)
 - 持續有效: 編譯時設定的斷點會沿用至後續呼叫；若路由再次到達該斷點，圖形會再次暫停。
 - 單次有效: 只在 `invoke()` 傳入的斷點設定則適用於該次呼叫，需要時應在後續呼叫再次指定。[1]
 
-### 2. 典型程式樣態
 
-以下為結構示意，省略匯入、State 欄位、節點實作與部分連線。
+### 2. 文案審核範例
 
-外部程式先檢查暫停狀態，再視需要寫入更新，最後接續執行；
+本例示範如何在靜態斷點檢查及修改 State。
 
-完整可執行範例見下一節。
+#### 圖形結構
+
+文案審核的 graph 結構如下:
+
+```mermaid
+graph LR
+    START --> ai_generate
+    ai_generate --> review_anchor
+    review_anchor -->|approved=True| publish_content
+    review_anchor -->|approved=False| ai_generate
+    publish_content --> END
+```
+
+Graph 中，加入了一空節點 `review_anchor`，做為 graph 中斷時所處的節點。
+
+條件邊從此處依 `approved` 的結果選擇發布或重寫。
+
+為何不在 `publish_content` 前中斷？
+因為 resume graph 時，會從中斷點的節點重新執行。
+若中斷點在 `publish_content` 前，會再次執行 `publish_content`，就會重複發佈了。
+此外，也無法加入 conditional edge，因為 `publish_content` 只會有一個輸入邊。
+
+#### 核准類型
+
+人工審核輸入包含核准、修改與拒絕：
+
+- 核准：修改狀態的 `approved` 為 `True`。之後，刊出內容。
+- 修改：修改狀態的 `content`，並將 `approved` 設為 `True`。之後，刊出修改內容。
+- 拒絕：修改狀態的 `approved` 為 `False`，並輸入 `feedback`，回到 `ai_generate` 重新生成文案。
+
+#### 程式碼
+
+```python
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import InMemorySaver
+
+# 定義 graph 的 State
+class ContentState(TypedDict):
+    content: str
+    approved: bool
+    feedback: str
+    published: bool
+
+# 定義節點函式
+def ai_generate(state: ContentState) -> dict:
+    # 模擬 LLM：以退回意見組成新版文案。
+    content = "【模擬草稿】特價優惠中！快來購買。"
+    if state["feedback"]:
+        content = f"【模擬修訂】依意見「{state['feedback']}」調整優惠文案。"
+    return {"content": content, "approved": False}
+
+def review_anchor(state: ContentState) -> dict:
+    # 空節點：標示審核位置；暫停由編譯時的 interrupt_before 設定觸發。
+    return {}
+
+def publish_content(state: ContentState) -> dict:
+    print("模擬發布：", state["content"])
+    return {"published": True}
+
+# 定義條件路由函式
+def route_after_review(state: ContentState) -> str:
+    return "publish" if state["approved"] else "retry"
+
+# 組建圖形
+builder = StateGraph(ContentState)
+builder.add_node("ai_generate", ai_generate)
+builder.add_node("review_anchor", review_anchor)
+builder.add_node("publish_content", publish_content)
+builder.add_edge(START, "ai_generate")
+builder.add_edge("ai_generate", "review_anchor")
+builder.add_conditional_edges(
+    "review_anchor", route_after_review,
+    {"publish": "publish_content", "retry": "ai_generate"},
+)
+builder.add_edge("publish_content", END)
+
+# 編譯圖形，並設定 Checkpointer 與靜態斷點。
+app = builder.compile(
+    checkpointer=InMemorySaver(), 
+    # 設定靜態斷點：在 review_anchor 前暫停，等待外部程式更新 State。
+    interrupt_before=["review_anchor"],
+)
+config = {"configurable": {"thread_id": "static_demo"}}
+
+# 初始執行：生成草稿後暫停，等待人類審核。
+app.invoke({
+    "content": "", "approved": False, "feedback": "", "published": False,
+}, config)
+
+# 到達中斷點停止，外部程式(graph client)可讀取 graph state，確認下一個待執行節點為 review_anchor。
+assert app.get_state(config).next == ("review_anchor",)
+
+# 第一次審核：Reject。視為 review_anchor 已產生更新，接續其條件路由。
+app.update_state(config, {
+    "approved": False, "feedback": "請強調活動期限",
+}, as_node="review_anchor")
+# 繼續執行，依退回意見重新生成。
+app.invoke(None, config)
+
+# 再次中斷：生成新稿後再次停在 review_anchor。
+snapshot = app.get_state(config)
+assert snapshot.next == ("review_anchor",)
+assert snapshot.values["published"] is False
+print("再次待審：", snapshot.values["content"])
+
+# 第二次審核：Edit，同時核准修改後的內容。
+app.update_state(config, {
+    "content": "優惠至本週日止，歡迎選購。", "approved": True,
+}, as_node="review_anchor")
+# 繼續執行，模擬發布後抵達 END。
+app.invoke(None, config)
+
+# Graph 結束，檢查狀態。
+assert app.get_state(config).values["published"] is True
+assert app.get_state(config).next == ()
+```
+
+`as_node` 用來指定：這次外部寫入到 checkpointer 的狀態更新，要視為由哪一個節點產生。
+
+此處的 `as_node="review_anchor"` 表示是由 `review_anchor` 節點產生的更新，所以會略過 `review_anchor`節點。接著，依更新後的 State 計算條件路由，再於恢復時執行選定的後繼節點。`[3][5]`
+
+### 3. 典型程式樣態
+
+前述範例的程式樣態包含數個主要部分：
+- 定義 State、
+- 節點函式，其中，使用一個空節點做為中斷點的標記，
+- 條件路由函式
+- 組建圖形
+- 編譯圖形時指定 Checkpointer 與靜態斷點
+- 執行圖形
+- 遇到中斷點時，外部程式可讀取 State 與待執行節點，並更新 State
+- 再次呼叫 `invoke()` 從中斷點接續執行。Graph 會從所在的節點重新執行(該結點的程式碼會再次執行)
 
 ```python
 # State
@@ -114,6 +269,10 @@ class State(TypedDict):
 # Node function
 def node_fn(state: State) -> dict:
     ...
+
+# Empty node function for static breakpoint
+def empty_node(state: State) -> dict:
+    return {}
 
 # Edge function
 def route_fn(state: State) -> str:
@@ -162,129 +321,21 @@ app.invoke(None, config)
 # 如果沒有中斷點，會執行到 END
 ```
 
-### 3. 文案審核範例
-
-文案審核流程如下：
-
-```mermaid
-graph LR
-    START --> ai_generate
-    ai_generate --> review_anchor
-    review_anchor -->|approved=True| publish_content
-    review_anchor -->|approved=False| ai_generate
-    publish_content --> END
-```
-
-本例沿用文案審核情境，示範如何在靜態斷點檢查及修改 State。
-
-`review_anchor` 是不執行業務操作的空節點，用來標示審核位置。條件邊從此處依 `approved` 選擇發布或重寫。
-
-為何不在 `publish_content` 前中斷？
-因為 resume graph 時，會從中斷點的節點重新執行，若中斷點在 `publish_content` 前，會再次執行 `publish_content`，就會重複發佈了。
-此外，也無法加入 conditional edge，因為 `publish_content` 只會有一個輸入邊。
-
-
-人工審核輸入包含核准、修改與拒絕：
-
-- 核准：修改狀態的 `approved` 為 `True`。之後，刊出內容。
-- 修改：修改狀態的 `content`，並將 `approved` 設為 `True`。之後，刊出修改內容。
-- 拒絕：修改狀態的 `approved` 為 `False`，並輸入 `feedback`，回到 `ai_generate` 重新生成文案。
-
-```python
-from typing import TypedDict
-from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import InMemorySaver
-
-class ContentState(TypedDict):
-    content: str
-    approved: bool
-    feedback: str
-    published: bool
-
-def ai_generate(state: ContentState) -> dict:
-    # 模擬 LLM：以退回意見組成新版文案。
-    content = "【模擬草稿】特價優惠中！快來購買。"
-    if state["feedback"]:
-        content = f"【模擬修訂】依意見「{state['feedback']}」調整優惠文案。"
-    return {"content": content, "approved": False}
-
-def review_anchor(state: ContentState) -> dict:
-    # 空節點：標示審核位置；暫停由編譯時的 interrupt_before 設定觸發。
-    return {}
-
-def publish_content(state: ContentState) -> dict:
-    print("模擬發布：", state["content"])
-    return {"published": True}
-
-def route_after_review(state: ContentState) -> str:
-    return "publish" if state["approved"] else "retry"
-
-builder = StateGraph(ContentState)
-builder.add_node("ai_generate", ai_generate)
-builder.add_node("review_anchor", review_anchor)
-builder.add_node("publish_content", publish_content)
-builder.add_edge(START, "ai_generate")
-builder.add_edge("ai_generate", "review_anchor")
-builder.add_conditional_edges(
-    "review_anchor", route_after_review,
-    {"publish": "publish_content", "retry": "ai_generate"},
-)
-builder.add_edge("publish_content", END)
-
-# 設定靜態斷點：在 review_anchor 前暫停，等待外部程式更新 State。
-app = builder.compile(
-    checkpointer=InMemorySaver(), interrupt_before=["review_anchor"],
-)
-config = {"configurable": {"thread_id": "static_demo"}}
-
-# 初始執行：生成草稿後暫停，等待人類審核。
-app.invoke({
-    "content": "", "approved": False, "feedback": "", "published": False,
-}, config)
-
-# 到達中斷點停止，外部程式(graph client)可讀取 graph state，確認下一個待執行節點為 review_anchor。
-assert app.get_state(config).next == ("review_anchor",)
-
-# 第一次審核：Reject。視為 review_anchor 已產生更新，接續其條件路由。
-app.update_state(config, {
-    "approved": False, "feedback": "請強調活動期限",
-}, as_node="review_anchor")
-# 繼續執行，依退回意見重新生成。
-app.invoke(None, config)
-
-# 再次中斷：生成新稿後再次停在 review_anchor。
-snapshot = app.get_state(config)
-assert snapshot.next == ("review_anchor",)
-assert snapshot.values["published"] is False
-print("再次待審：", snapshot.values["content"])
-
-# 第二次審核：Edit，同時核准修改後的內容。
-app.update_state(config, {
-    "content": "優惠至本週日止，歡迎選購。", "approved": True,
-}, as_node="review_anchor")
-# 繼續執行，模擬發布後抵達 END。
-app.invoke(None, config)
-
-# Graph 結束，檢查狀態。
-assert app.get_state(config).values["published"] is True
-assert app.get_state(config).next == ()
-```
-
-`as_node` 用來指定：這次外部寫入的狀態更新，要視為由哪一個節點產生。
-
-此處的 `as_node="review_anchor"` 表示是由 `review_anchor` 節點產生的更新，所以會略過 `review_anchor`節點。接著，依更新後的 State 計算條件路由，再於恢復時執行選定的後繼節點。[3][5]
 
 ## 三、動態中斷：工作原理與實作
 
-若要在節點內提出問題，並在取得人工回答後再繼續執行，則使用動態中斷。
+當要在節點內提出問題，並在取得人工回答後再繼續執行，則使用動態中斷。
 
-節點後方的條件邊可依回答決定下一個節點，或回到前一個節點重新生成內容。
+典型的情況是在產生工具呼叫(tool call)後，執行工具之前產生中斷，讓使用者介入，決定是否要執行工具呼叫，或修改工具呼叫的參數。
+
 
 ### 1. 工作原理：節點內中斷，恢復時重跑節點
 
-動態中斷讓節點在需要外部輸入的位置呼叫 `interrupt(payload)`。
-
+在節點內呼叫 `interrupt(payload)`，會暫停圖形，將 `payload` 交給外部程式。
 - `payload` 是交給外部程式的問題或待審資料，必須可序列化為 JSON。
+
+外部程式取得 `payload` 後，顯示給人類使用者，並等待其決策。
+
 
 外部程式取得人類回答後，以 `Command(resume=answer)` 恢復執行；其中的 `answer` 會成為節點內 `interrupt()` 的回傳值。[1][7]
 
