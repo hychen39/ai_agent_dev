@@ -112,6 +112,9 @@ Lesson 17: [LLM-as-a-judge Evaluator](./lang-smith/llm_as_judge_evaluator.md)
 ### Module 3. Human in the Loop
 
 - Lesson 8: [LangGraph 人工介入: 靜態與動態中斷點](2_langgraph/human-in-the-loop/static-and-dynamic-breakpoints.md)
+  - [Demo: Static breakpoints](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-human-in-the-loop/static-breaks.ipynb)
+  - [Demo: Dynamic breakpoints - A quick example](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-human-in-the-loop/dynamic-interrupts-quick-example.ipynb)
+  - [Demo: Dynamic breakpoints](https://github.com/hychen39/ai_agent_course_code/tree/main/notebooks/lg-human-in-the-loop/dynamic-interrupts.ipynb
 - Streaming (視進度選擇性授課)
 
  
