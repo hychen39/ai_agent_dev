@@ -277,25 +277,23 @@ LangGraph 提供 `add_messages` Reducer 處理這些操作。
 
 <!-- 要讓 Graph 的對話紀錄套用上述規則，可以直接使用內建的訊息狀態結構。 -->
 
-LangGraph 的 `MessagesState` 是已為 `messages` 欄位指使 `add_messages` reduder 的 `TypedDict`。
-開發者可直接使用，或繼承它新增欄位。參考：[MessagesState](https://docs.langchain.com/oss/python/langgraph/graph-api#messagesstate)。
+LangGraph 的 `MessagesState` 的 `messages` 欄位已預先指定 `add_messages` reducer。
+開發者可直接使用，或繼承它再新增欄位(參考：[MessagesState](https://docs.langchain.com/oss/python/langgraph/graph-api#messagesstate))
 
-`add_messages` 以訊息的 `id` 辨識更新對象：
+`add_messages` 以訊息的 `id` 辨識更新對象。操作時:
+
 - 新 ID 會加入清單，
 - 相同 ID 會替換原訊息；
 - 傳入 `RemoveMessage` 則移除指定 ID 的訊息。
 
-以下先直接呼叫 Reducer 觀察結果，再放入 Graph 節點。
+以下先直接呼叫 `add_messages` Reducer 觀察其行為。
 
-### 覆寫先前的 message 內容
+### 加入新的 message
 
-假設使用者先詢問 「Agent 的開發框架」，之後要把這則提問修正為「Agent 的低代碼開發工具」。
-我們希望原訊息的位置與其餘對話都保留，只替換指定訊息的內容。
+訊息未指定 ID 時，`add_messages` 會為其補上 UUID 字串；也可自行指定 ID。
 
-做法是讓修正後的訊息沿用原訊息的 ID，交給 `add_messages` 替換。
 
 先建立 「Agent 的開發框架」 對話，並加入一則 AI 回覆，作為待修改的紀錄。
-直接呼叫 Reducer 時，要接住回傳的新清單，供後續操作使用。
 
 ```python
 from langgraph.graph import MessagesState
@@ -309,6 +307,11 @@ initial_messages = [
         name="Lance",
     ),
 ]
+```
+
+直接呼叫 `add_messages` 加入新的訊息，並接住回傳的新清單，供後續操作使用。
+
+```python
 new_message = AIMessage(
     content="Sure, I can help with that. What specifically are you interested in?",
     name="Model",
@@ -318,9 +321,18 @@ messages = add_messages(initial_messages, new_message)
 print(len(messages))  # 3
 ```
 
-訊息未指定 ID 時，`add_messages` 會補上 UUID 字串；也可自行指定 ID。
+### 覆寫先前的 message 內容
 
-覆寫時，從目前清單取得目標訊息的 ID，避免寫死先前執行產生的 UUID。
+假設使用者先詢問 「Agent 的開發框架」，之後要把這則提問修正為「Agent 的低代碼開發工具」。
+我們希望原訊息的位置與其餘對話都保留，只替換指定訊息的內容。
+
+做法是讓修正後的訊息沿用原訊息的 ID, 然後覆寫原訊息的內容。
+
+覆寫時:
+1. 從目前清單取得目標訊息的 ID，
+2. 建立新的訊息物件，沿用原 ID 並修改內容，
+3. 呼叫 `add_messages` 更新清單。
+
 覆寫依據是 `id`，與 `name` 無關。參考：[add_messages](https://reference.langchain.com/python/langgraph/graph/message/add_messages)。
 
 以下將第二則訊息改成「Agent 的低代碼開發工具」，並保留其餘兩則訊息：
@@ -334,6 +346,7 @@ new_human_message = HumanMessage(
     name="Lance",
     id=human_message_id,
 )
+# 呼叫 add_messages 更新清單
 messages = add_messages(messages, new_human_message)
 print(len(messages))
 print(messages[1].content)
@@ -350,9 +363,14 @@ I'm looking for information on Agent low-code development tools.
 
 多輪對話累積後，可能需要移除較早且不再需要的紀錄。例如，已有三輪問答，現在只想保留最後兩輪。
 
-做法是先找出第一輪兩則訊息的 ID，再將移除請求交給 Reducer，保留其餘訊息。
+程序:
+1. 先找出要移除的訊息 ID，
+2. 建立 `RemoveMessage(id=...)` 物件，表示移除指定訊息的請求
+3. 呼叫 `add_messages` 更新清單。
 
-`RemoveMessage(id=...)` 表示移除指定訊息的請求。將請求交給 `add_messages` 後，Reducer 會回傳移除後的清單。參考：[Delete messages](https://docs.langchain.com/oss/python/langgraph/add-memory#delete-messages)。
+
+`add_messages` 會回傳移除後的清單, 參考：[Delete messages](https://docs.langchain.com/oss/python/langgraph/add-memory#delete-messages)。
+
 
 先產生三輪隨機對話，每輪包含一則 HumanMessage 與一則 AIMessage。內容隨機選取，ID 則明確指定。
 
@@ -402,11 +420,7 @@ print([m.id for m in new_messages])
 
 責任分工：節點回傳移除清單，LangGraph 再依 `messages` 欄位的 Reducer 套用更新。
 
-以下節點接收 `MessagesState`，用 `state["messages"]` 讀取清單；清單內的訊息是物件，因此用 `m.id` 取得 ID。
-
-節點將這些 ID 包成 `RemoveMessage`，放在回傳字典的 `messages` 欄位。
-
-下例沿用前面的 `random_messages`，移除最早兩則訊息並回傳剩下的四則。
+以下節點接收 `MessagesState`，然後會移除最早兩則訊息。
 
 ```python
 def delete_messages_node(state: MessagesState) -> dict:
@@ -426,6 +440,11 @@ result = message_graph.invoke({"messages": random_messages})
 print([m.id for m in result["messages"]])
 ```
 
+上述程式:
+1. 用 `state["messages"]` 讀取清單；清單內的訊息是物件，因此用 `m.id` 取得 ID。
+2. 這些 ID 包成 `RemoveMessage`，放在回傳字典的 `messages` 欄位.
+
+
 結果：
 
 ```text
@@ -434,7 +453,7 @@ print([m.id for m in result["messages"]])
 
 節點保留輸入 state，回傳更新即可，無須自行呼叫 `add_messages`。
 
-若後續要將歷史送入模型，刪除後仍須符合模型的訊息順序要求；有工具呼叫時，要保留對應的工具結果配對。參考：[Delete messages](https://docs.langchain.com/oss/python/langgraph/add-memory#delete-messages)。
+刪除訊息時，要注意 tool call 與 tool message 的配對關係, 避免刪除訊息後造成無法配對而產生錯誤, 參考：[Delete messages](https://docs.langchain.com/oss/python/langgraph/add-memory#delete-messages)。
 
 ## 參考資料
 

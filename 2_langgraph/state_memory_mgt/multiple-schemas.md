@@ -7,9 +7,9 @@
 
 預設情況下，LangGraph 的所有節點（Nodes）都共享同一個全域狀態（State）。
 
-但當應用程式變得龐大時，讓所有節點都能讀寫每一筆資料，會導致狀態變得臃腫且難以維護。
+但當應用程式變得龐大時，讓所有節點都能讀寫每一筆資料，會導致狀態龐大而難以維護。
 
-透過多個狀態架構(multiple state schemas)，你可以定義特定節點只能看到或修改特定的資料欄位。
+透過多個狀態架構(multiple state schemas)，可以定義特定節點只能看到或修改特定的資料欄位。
 
 ### 應用情境
 
@@ -27,8 +27,8 @@
 3. 隊長與隊員模式 (Supervisor / Multi-Agent Systems)
   在多 Agent 架構中，有一個監督者（Supervisor）和多個代理人（Agents，如：研究員、程式設計師、寫作者）。
 
-  - 監督者狀態：需要看見全局，包含任務清單、下一棒是誰、目前的整體進度。
-  - 研究員狀態：只需要知道 search_keywords 和 scraped_content。它不需要知道程式設計師那邊的 Bug 報告。使用獨立的 Schema 可以防止研究員 Agent 被其他無關的 Agent 資訊干擾。
+     - 監督者狀態：需要看見全局，包含任務清單、下一棒是誰、目前的整體進度。
+     - 研究員狀態：只需要知道 search_keywords 和 scraped_content。它不需要知道程式設計師那邊的 Bug 報告。使用獨立的 Schema 可以防止研究員 Agent 被其他無關的 Agent 資訊干擾。
 
 > 簡單應用原則:
 > 當需要隔離不同角色、不同任務或不同資料流的資訊時，就可以考慮使用 Multiple State Schemas。
@@ -56,7 +56,7 @@
 
 ## 節點間傳遞私有狀態 (Passing Private State Between Nodes)
 
-若使用多個狀態結構，某些結點就必須負責去更新另一個狀態結構的欄位，或將另一個狀態結構的欄位回傳給圖的公有狀態。
+若使用多個狀態結構，某些結點就必須負責去更新私有狀態的欄位，或將私有狀態的欄位更新回公有狀態的欄位。
 
 這些節點通常位於圖的入口或出口，負責接收公有狀態（Overall State），更新私有狀態（Local State），或接收私有狀態，更新公有狀態。
 
@@ -123,25 +123,35 @@ def node_4(overall_state: OverallState) -> dict:
 
 本節進一步回答：建立圖時只傳入 `OverallState`，LangGraph 如何知道並維護 `LocalState`？
 
-**`OverallState` 定義圖的主要狀態欄位；`LocalState` 作為節點的輸入 schema 時，可以新增 OverallState 以外的欄位及其 reducer** 
+**`OverallState` 定義圖的主要狀態欄位。`LocalState` 作為節點的輸入 schema。
 
-LangGraph 會以已註冊的欄位維護圖的狀態。每個欄位對應一個 **state channel**，負責保存該欄位的值並接收更新。
+節點的輸入的 Schema 可以新增其它的欄位。
 
-LangGraph 將更新套用到對應的狀態通道。
+LangGraph 會為圖的 state schema 及節點的輸入 schema 建立對應的狀態通道（State Channel），用來維護這些欄位的值。
+  - 每個欄位對應一個 **state channel**，負責保存該欄位的值並接收更新。
+
+LangGraph 會透過狀態通道來更新欄位的值：
 - 一般欄位預設以新值取代舊值。
 - 若欄位設定了 reducer，LangGraph 便依該規則處理更新。 
+- 未更新的欄位保留原值。
 
-未更新的欄位保留原值。
+執行到下個節點時，LangGraph 再依該節點的輸入 schema，從 Channel 中取得對應的欄位值。
 
-下一個節點執行時，LangGraph 再依該節點的輸入 schema，從 Channel 中取得對應的欄位值。
+建立圖時，只要傳入主要的 `OverallState`。
+各節點的輸入 schema，則在 `add_node()` 時由 LangGraph 推斷或明確指定。
 
-建立圖時，只要傳入主要的 `OverallState`，LangGraph 便會依各節點的輸入 schema，自動維護 `LocalState`。
 
 ![Multiple Schemas 的狀態資料流。建圖時註冊 text、local_data 與 exec_timestamp。執行時，node_2 讀取 text 並回傳局部更新。LangGraph 更新私有欄位後，node_3 依 LocalState 取得欄位並回傳新的 text。](img/multiple-schemas-state-flow.png)
 
 ### 最小範例：兩個節點交換私有資料
 
-沿用 `node_1 → node_2 → node_3 → node_4` 的流程。`OverallState` 的 `text` 保存主要文字；`LocalState` 的 `local_data` 保存中間結果，由 `node_2` 寫入、`node_3` 讀取。
+沿用先前的 `node_1 → node_2 → node_3 → node_4` 的流程。
+
+在圖中：
+- `OverallState` 的 `text` 保存主要文字；
+- `LocalState` 的 `local_data` 保存中間結果，
+- `node_2` 更新 `local_data`
+- `node_3` 讀取 `local_data` 並回傳新的 `text`。
 
 ```python
 from typing import TypedDict
@@ -270,8 +280,8 @@ flowchart TD
     subgraph "Local State Flow"
         N1 -->|"OverallState"| N2
         N2 -->|"LocalState"| N3
+        N3 -->|"OverallState"| N4
     end
-    N3 -->|"OverallState"| N4
     N4 -->|"Output Schema"| END
 ```
 
@@ -291,9 +301,9 @@ LangGraph API 只會在 Input Node（圖的入口）自動執行 Pydantic 的 `_
 
 在最後一個 Node 時，可使用 `llm.with_structured_output(output_schema)` 強制 LLM 的輸出符合 Output Schema。
 
-所以，可在 Input 及 Output Node 使用 Pydantic Model 定義 Input/Output Schema，確保資料格式正確。
+所以，可在 Input 及 Output Node 使用 Pydantic Model 定義 Input/Output Schema，確保資料格式正確。在內部節點中，則建議使用 TypedDict 定義 LocalState。
 
-另外，在內部節點中，使用 Pydantic Model 會增加執行期效能開銷（Performance Overhead）。
+在內部節點中，使用 Pydantic Model 會增加執行期效能開銷（Performance Overhead）。
 - 因為 LangGraph 會在每個節點呼叫時, 呼叫 `model_dump()` 將 Pydantic Model 轉換成 dict 
 - LangGraph API 內部運作使用 `TypedDict`，所以在內部節點使用 Pydantic Model 會增加不必要的轉換成本。
 
@@ -317,5 +327,15 @@ flowchart TD
     N4 -->|"Output Schema (TypedDict or Pydantic Model)"| END
 ```
 
+注意, 要強迫 Graph 的輸出符合 Output Schema，必須在 `invoke()` 時指定使用 `version="v2"`, 否則 LangGraph 會回傳 dict (`version="v1"`)。
 
+```python
+response_2 = graph_2.invoke(input_data, config=config, context=context_data, version="v2")
+```
+
+`invoke()` 時指定 `version="v2"`，LangGraph 會回傳 [GraphOutput 物件](https://reference.langchain.com/python/langgraph/types/GraphOutput)。該物件的 `value` 屬性的型態就是 Output Schema 的型別。
+
+```
+GraphOutput(value=OutputSchemaPydantic(result='processed result: .CITNADYP ROF TUPNI TSET A SI SIHT。', process_time=0.010119, output_timestamp='2026-12-23T22:57:39.953347'), interrupts=())
+```
 
